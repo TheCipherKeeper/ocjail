@@ -1,0 +1,17 @@
+/dist/
+/example-run/
+/internal/assets/guest/
+/ocjail.toml
+/.env*
+/.cache/
+/.tools/
+/ocjail
+*.exe
+*.test
+*.key
+*.pem
+!example-ca.pem
+*.pfx
+*.p12
+*.bundle
+*.local
