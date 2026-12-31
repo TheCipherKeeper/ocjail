@@ -28,7 +28,7 @@ func RuntimeReady() bool {
 // SetupRuntime ensures the pinned microsandbox runtime is installed.
 func SetupRuntime(ctx context.Context) error {
 	if _, err := microsandbox.EnsureRuntime(ctx, microsandbox.RuntimeConfig{}, microsandbox.InstallOptions{}); err != nil {
-		return config.Errorf("не удалось подготовить runtime microsandbox: %v", err)
+		return config.Errorf("cannot prepare microsandbox runtime: %v", err)
 	}
 	return nil
 }
@@ -192,14 +192,14 @@ func createVM(
 		guestConfigDir = cfg.OpenCode.ConfigDir
 	}
 	if guestStateDir == "" {
-		return nil, config.Errorf("не задан каталог текстовых данных сессии")
+		return nil, config.Errorf("missing session data directory")
 	}
 	if network == nil {
 		network = BuildNetwork(cfg)
 	}
 	name, err := randomName()
 	if err != nil {
-		return nil, config.Errorf("не удалось сгенерировать имя microVM: %v", err)
+		return nil, config.Errorf("cannot generate microVM name: %v", err)
 	}
 	mounts := map[string]microsandbox.MountConfig{
 		config.GuestStateDir: microsandbox.Mount.Bind(guestStateDir, microsandbox.MountOptions{Readonly: true}),
@@ -239,7 +239,7 @@ func createVM(
 	sb, err := microsandbox.CreateSandbox(ctx, name, opts...)
 	if err != nil {
 		return nil, config.Errorf(
-			"не удалось создать microVM (образ %q; если его нет — выполни ocjail apply --rebuild): %v",
+			"cannot create microVM from image %q (run ocjail apply --rebuild if missing): %v",
 			cfg.Sandbox.Image, err,
 		)
 	}
@@ -265,13 +265,13 @@ func prepareTimeout(cfg *config.Config) time.Duration {
 func prepareVM(ctx context.Context, cfg *config.Config, sb *microsandbox.Sandbox) error {
 	if len(cfg.Docker.Preload) > 0 {
 		fmt.Printf(
-			"[vm] подготовка microVM: dockerd + загрузка preload-образов (%d)...\n",
+			"[vm] starting dockerd and loading %d images...\n",
 			len(cfg.Docker.Preload),
 		)
 	}
 	out, err := sb.Exec(ctx, "/usr/local/bin/ocjail-prepare", nil, microsandbox.WithExecTimeout(prepareTimeout(cfg)))
 	if err != nil {
-		return config.Errorf("подготовка microVM (dockerd) не удалась: %v", err)
+		return config.Errorf("microVM setup failed: %v", err)
 	}
 	if !out.Success() {
 		detail := strings.TrimSpace(out.Stderr())
@@ -281,7 +281,7 @@ func prepareVM(ctx context.Context, cfg *config.Config, sb *microsandbox.Sandbox
 		if detail == "" {
 			detail = fmt.Sprintf("exit code %d", out.ExitCode())
 		}
-		return config.Errorf("подготовка microVM (dockerd) не удалась: %s", detail)
+		return config.Errorf("microVM setup failed: %s", detail)
 	}
 	return nil
 }
@@ -307,7 +307,7 @@ func checkGeneration(cfg *config.Config) error {
 		return err
 	}
 	if current := config.ReadAppliedMeta(cfg); current == nil || current.ImageSpecSHA256 != spec {
-		return config.Errorf("изменился формат образа или гостевой helper, выполните ocjail apply")
+		return config.Errorf("image format or guest helper changed. Run ocjail apply")
 	}
 	return nil
 }
@@ -315,7 +315,7 @@ func checkGeneration(cfg *config.Config) error {
 // RunOpenCode starts an ephemeral microVM and runs OpenCode attached or collected.
 func RunOpenCode(ctx context.Context, cfg *config.Config, opencodeArgs []string) (code int, err error) {
 	if !RuntimeReady() {
-		return 1, config.Errorf("runtime microsandbox не установлен. Выполни: ocjail apply")
+		return 1, config.Errorf("microsandbox runtime missing. Run ocjail apply")
 	}
 	if err := cfg.CheckTrust(); err != nil {
 		return 1, err
@@ -365,7 +365,7 @@ func RunOpenCode(ctx context.Context, cfg *config.Config, opencodeArgs []string)
 			microsandbox.WithAttachEnv(env),
 		)
 		if err != nil {
-			return 1, config.Errorf("не удалось запустить OpenCode в microVM: %v", err)
+			return 1, config.Errorf("cannot start OpenCode in the microVM: %v", err)
 		}
 		return code, nil
 	}
@@ -378,11 +378,11 @@ func RunOpenCode(ctx context.Context, cfg *config.Config, opencodeArgs []string)
 	if err != nil {
 		if errors.Is(err, ErrOutputLimit) {
 			return 1, config.Errorf(
-				"вывод OpenCode превысил лимит [limits].max_output_bytes (%d байт); процесс остановлен",
+				"OpenCode exceeded [limits].max_output_bytes (%d bytes) and was stopped",
 				cfg.Limits.MaxOutputBytes,
 			)
 		}
-		return 1, config.Errorf("не удалось запустить OpenCode в microVM: %v", err)
+		return 1, config.Errorf("cannot start OpenCode in the microVM: %v", err)
 	}
 	return code, nil
 }
@@ -390,7 +390,7 @@ func RunOpenCode(ctx context.Context, cfg *config.Config, opencodeArgs []string)
 // RunDoctor starts an ephemeral microVM and runs the guest doctor helper.
 func RunDoctor(ctx context.Context, cfg *config.Config) (code int, err error) {
 	if !RuntimeReady() {
-		return 1, config.Errorf("runtime microsandbox не установлен. Выполни: ocjail apply")
+		return 1, config.Errorf("microsandbox runtime missing. Run ocjail apply")
 	}
 	if err := cfg.CheckTrust(); err != nil {
 		return 1, err
@@ -448,7 +448,7 @@ func RunDoctor(ctx context.Context, cfg *config.Config) (code int, err error) {
 		microsandbox.WithExecEnv(env),
 	)
 	if err != nil {
-		return 1, config.Errorf("не удалось выполнить диагностику в microVM: %v", err)
+		return 1, config.Errorf("cannot run microVM diagnostics: %v", err)
 	}
 	return code, nil
 }

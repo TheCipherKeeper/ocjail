@@ -32,17 +32,17 @@ func Inspect(cfg *config.Config) (map[string]any, error) {
 	var active, previous string
 	reasons := []string{}
 	if meta == nil {
-		reasons = append(reasons, "нет применённого состояния")
+		reasons = append(reasons, "no applied state")
 	} else {
 		active = meta.Image
 		if meta.Previous != nil {
 			previous = meta.Previous.Image
 		}
 		if meta.ConfigSHA256 != cfg.RawSHA256 || meta.RuntimeFingerprint != config.RuntimeFingerprint(cfg) {
-			reasons = append(reasons, "изменена конфигурация или пути")
+			reasons = append(reasons, "configuration or paths changed")
 		}
 		if spec != meta.ImageSpecSHA256 {
-			reasons = append(reasons, "изменена спецификация образа")
+			reasons = append(reasons, "image specification changed")
 		}
 	}
 	bin := cfg.OpenCode.Binary
@@ -51,21 +51,21 @@ func Inspect(cfg *config.Config) (map[string]any, error) {
 	}
 	if bin != "" {
 		if _, err := os.Stat(bin); os.IsNotExist(err) && cfg.OpenCode.BinaryURL != "" {
-			reasons = append(reasons, "потребуется загрузка OpenCode")
+			reasons = append(reasons, "OpenCode download required")
 		} else if err := validateOpenCodeELF(bin); err != nil {
 			return nil, err
 		} else if digest, err := FileSHA256(bin); err != nil {
 			return nil, err
 		} else if cfg.OpenCode.BinarySHA256 != "" && cfg.OpenCode.BinarySHA256 != digest {
 			if cfg.OpenCode.BinaryURL == "" {
-				return nil, config.Errorf("SHA-256 локального OpenCode не совпадает")
+				return nil, config.Errorf("local OpenCode SHA-256 mismatch")
 			}
-			reasons = append(reasons, "повреждён кэш OpenCode")
+			reasons = append(reasons, "OpenCode cache is corrupt")
 		} else if meta != nil && meta.OpencodeSHA256 != digest {
-			reasons = append(reasons, "изменён OpenCode")
+			reasons = append(reasons, "OpenCode changed")
 		}
 	} else {
-		reasons = append(reasons, "поиск OpenCode в PATH выполняется при apply")
+		reasons = append(reasons, "apply will look up OpenCode in PATH")
 	}
 	return map[string]any{
 		"host":              runtime.GOOS + "/" + runtime.GOARCH,

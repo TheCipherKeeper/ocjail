@@ -146,7 +146,7 @@ func WriteAppliedMeta(cfg *Config, opencodeSHA256, imageSpecSHA256 string) error
 // SaveAppliedMeta publishes one generation and its rollback pointer together.
 func SaveAppliedMeta(cfg *Config, payload *AppliedMeta) error {
 	if !cfg.OwnsImage(payload.Image) || payload.ConfigPath != cfg.Source || payload.Schema != 1 {
-		return Errorf("состояние принадлежит другому проекту")
+		return Errorf("state belongs to a different project")
 	}
 	raw, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
@@ -155,7 +155,7 @@ func SaveAppliedMeta(cfg *Config, payload *AppliedMeta) error {
 	raw = append(raw, '\n')
 	path := cfg.AppliedMetaPath()
 	if err := fsutil.WriteTextAtomic(path, raw, 0o600); err != nil {
-		return Errorf("не удалось записать %s: %v", path, err)
+		return Errorf("cannot write %s: %v", path, err)
 	}
 	return nil
 }
@@ -164,20 +164,20 @@ func SaveAppliedMeta(cfg *Config, payload *AppliedMeta) error {
 func EnsureApplied(cfg *Config) error {
 	meta := ReadAppliedMeta(cfg)
 	if meta == nil {
-		return Errorf("состояние ещё не применено. Выполни: ocjail apply")
+		return Errorf("no applied state. Run ocjail apply")
 	}
 	if meta.ConfigSHA256 != cfg.RawSHA256 {
-		return Errorf("конфиг %s изменился после последнего apply. Выполни: ocjail apply", cfg.Source)
+		return Errorf("configuration %s has changed. Run ocjail apply", cfg.Source)
 	}
 	if meta.ConfigPath != cfg.Source || meta.RuntimeFingerprint != RuntimeFingerprint(cfg) {
 		return Errorf(
-			"состояние применено для другого проекта/путей (config_path, config_dir, mounts или CA). Выполни ocjail apply в этом каталоге.",
+			"project or resolved paths changed. Run ocjail apply in this directory",
 		)
 	}
 	if cfg.Endpoint.NeedsCA() {
 		if err := ValidateCABundle(cfg.Endpoint.CACert); err != nil {
 			return Errorf(
-				"файл CA отсутствует или повреждён (%s). Выполни: ocjail apply",
+				"missing or invalid CA file (%s). Run ocjail apply",
 				cfg.Endpoint.CACert,
 			)
 		}

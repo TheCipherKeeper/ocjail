@@ -49,13 +49,13 @@ type sessionRecord struct {
 // session.json, guest/model-ca.pem and guest/docker-preload.json.
 func startSession(cfg *config.Config, kind string) (*Session, error) {
 	if err := fsutil.EnsureSubdirectory(cfg.Sandbox.SessionsDir, 0o700); err != nil {
-		return nil, config.Errorf("не удалось подготовить каталог сессий %s: %v", cfg.Sandbox.SessionsDir, err)
+		return nil, config.Errorf("cannot prepare sessions directory %s: %v", cfg.Sandbox.SessionsDir, err)
 	}
 	var sessionDir, id string
 	for attempt := 0; attempt < 5; attempt++ {
 		suffix, err := randomNameWithPrefix("")
 		if err != nil {
-			return nil, config.Errorf("не удалось сгенерировать id сессии: %v", err)
+			return nil, config.Errorf("cannot generate session ID: %v", err)
 		}
 		id = time.Now().UTC().Format("20060102-150405") + "-" + suffix
 		sessionDir = filepath.Join(cfg.Sandbox.SessionsDir, id)
@@ -64,15 +64,15 @@ func startSession(cfg *config.Config, kind string) (*Session, error) {
 			break
 		}
 		if !errors.Is(err, os.ErrExist) {
-			return nil, config.Errorf("не удалось создать каталог сессии %s: %v", sessionDir, err)
+			return nil, config.Errorf("cannot create session directory %s: %v", sessionDir, err)
 		}
 		sessionDir = ""
 	}
 	if sessionDir == "" {
-		return nil, config.Errorf("не удалось создать уникальный каталог сессии в %s", cfg.Sandbox.SessionsDir)
+		return nil, config.Errorf("cannot create a unique session directory in %s", cfg.Sandbox.SessionsDir)
 	}
 	if err := fsutil.EnsureSubdirectory(sessionDir, 0o700, "guest"); err != nil {
-		return nil, config.Errorf("не удалось подготовить каталог сессии %s: %v", sessionDir, err)
+		return nil, config.Errorf("cannot prepare session directory %s: %v", sessionDir, err)
 	}
 	caPEM, err := cfg.CACertPEM()
 	if err != nil {
@@ -81,19 +81,19 @@ func startSession(cfg *config.Config, kind string) (*Session, error) {
 	guestDir := filepath.Join(sessionDir, "guest")
 	if len(caPEM) > 0 {
 		if err := fsutil.WriteTextAtomic(filepath.Join(guestDir, "model-ca.pem"), caPEM, 0o644); err != nil {
-			return nil, config.Errorf("не удалось записать CA в сессию: %v", err)
+			return nil, config.Errorf("cannot write CA certificate to session: %v", err)
 		}
 	}
 	entries, err := preload.Entries(cfg.Docker.Preload)
 	if err != nil {
-		return nil, config.Errorf("некорректная ссылка preload-образа: %v", err)
+		return nil, config.Errorf("invalid preload image reference: %v", err)
 	}
 	manifest, err := preload.ManifestJSON(entries)
 	if err != nil {
 		return nil, err
 	}
 	if err := fsutil.WriteTextAtomic(filepath.Join(guestDir, "docker-preload.json"), manifest, 0o600); err != nil {
-		return nil, config.Errorf("не удалось записать preload-манифест в сессию: %v", err)
+		return nil, config.Errorf("cannot write preload manifest to session: %v", err)
 	}
 	s := &Session{
 		ID:  id,
@@ -123,7 +123,7 @@ func (s *Session) persist() error {
 	}
 	raw = append(raw, '\n')
 	if err := fsutil.WriteTextAtomic(filepath.Join(s.Dir, "session.json"), raw, 0o600); err != nil {
-		return config.Errorf("не удалось записать session.json: %v", err)
+		return config.Errorf("cannot write session.json: %v", err)
 	}
 	return nil
 }
@@ -226,7 +226,7 @@ func pruneProjectLogs(sessionsDir string, keep int, source string) {
 }
 
 // prepareSession creates the per-session environment. In direct mode no extra
-// resources are started. With a non-empty [proxy] section (cfg.Proxy.Enabled)
+// resources are started. With the auth proxy enabled
 // it starts the loopback auth proxy, writes its audit log into the session
 // directory, materializes a secret-free OpenCode config directory, and
 // switches the VM network policy to "host proxy port only".
@@ -251,7 +251,7 @@ func prepareSession(cfg *config.Config, session *Session) (*sessionSetup, error)
 	}
 	planProviders := plan.Providers()
 	if len(planProviders) == 0 {
-		return nil, config.Errorf("auth-прокси: нет провайдеров для проксирования")
+		return nil, config.Errorf("auth proxy: no providers configured")
 	}
 	providerIDs := make([]string, 0, len(planProviders))
 	providers := make([]authproxy.Provider, 0, len(planProviders))
@@ -268,7 +268,7 @@ func prepareSession(cfg *config.Config, session *Session) (*sessionSetup, error)
 	auditPath := filepath.Join(session.Dir, "proxy.jsonl")
 	auditFile, err := os.OpenFile(auditPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return nil, config.Errorf("auth-прокси: не удалось создать журнал %s: %v", auditPath, err)
+		return nil, config.Errorf("auth proxy: cannot create log %s: %v", auditPath, err)
 	}
 	_ = auditFile.Chmod(0o600)
 
@@ -290,7 +290,7 @@ func prepareSession(cfg *config.Config, session *Session) (*sessionSetup, error)
 	})
 	if err != nil {
 		_ = auditFile.Close()
-		return nil, config.Errorf("не удалось запустить auth-прокси: %v", err)
+		return nil, config.Errorf("cannot start auth proxy: %v", err)
 	}
 	closeProxy := func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -316,7 +316,7 @@ func prepareSession(cfg *config.Config, session *Session) (*sessionSetup, error)
 	env["OCJAIL_MODEL_PROXY"] = "1"
 
 	fmt.Printf(
-		"[proxy] 127.0.0.1:%d -> %s%s; провайдеров: %d; журнал: %s\n",
+		"[proxy] 127.0.0.1:%d -> %s%s, providers: %d, log: %s\n",
 		proxy.Port(), upstreamOrigin, basePath, len(providers), auditPath,
 	)
 	cleanup := func() {

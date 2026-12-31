@@ -90,12 +90,12 @@ func Start(opts Options) (*Server, error) {
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
-		return nil, fmt.Errorf("auth-прокси: не удалось занять loopback-порт: %w", err)
+		return nil, fmt.Errorf("auth proxy: cannot bind loopback port: %w", err)
 	}
 	tcpAddr, ok := listener.Addr().(*net.TCPAddr)
 	if !ok {
 		_ = listener.Close()
-		return nil, errors.New("auth-прокси: не удалось определить локальный порт")
+		return nil, errors.New("auth proxy: cannot determine local port")
 	}
 	s.listener = listener
 	s.port = tcpAddr.Port
@@ -140,45 +140,45 @@ func newServer(opts Options) (*Server, error) {
 	target, err := url.Parse(strings.TrimSpace(opts.UpstreamURL))
 	if err != nil || (target.Scheme != "https" && target.Scheme != "http") || target.Host == "" || target.User != nil ||
 		(target.Path != "" && target.Path != "/") || target.RawQuery != "" || target.Fragment != "" {
-		return nil, fmt.Errorf("auth-прокси: upstream URL должен быть http:// или https://host:port без пути: %q", opts.UpstreamURL)
+		return nil, fmt.Errorf("auth proxy: expected HTTP or HTTPS origin with host and port, without a path: %q", opts.UpstreamURL)
 	}
 	target.Path = ""
 	basePath := strings.TrimRight(strings.TrimSpace(opts.BasePath), "/")
 	if basePath != "" {
 		if !strings.HasPrefix(basePath, "/") || path.Clean(basePath) != basePath || strings.Contains(basePath, "..") {
-			return nil, fmt.Errorf("auth-прокси: некорректный base path %q", opts.BasePath)
+			return nil, fmt.Errorf("auth proxy: invalid base path %q", opts.BasePath)
 		}
 	}
 	if len(opts.AllowPaths) == 0 {
-		return nil, errors.New("auth-прокси: allow_paths не должен быть пустым")
+		return nil, errors.New("auth proxy: allow_paths cannot be empty")
 	}
 	allowed := make(map[string]struct{}, len(opts.AllowPaths))
 	for _, rel := range opts.AllowPaths {
 		if !strings.HasPrefix(rel, "/") || rel == "/" || path.Clean(rel) != rel || strings.Contains(rel, "..") {
-			return nil, fmt.Errorf("auth-прокси: некорректный allow path %q", rel)
+			return nil, fmt.Errorf("auth proxy: invalid allowed path %q", rel)
 		}
 		allowed[rel] = struct{}{}
 	}
 	if len(opts.Providers) == 0 {
-		return nil, errors.New("auth-прокси: нет ни одного provider-токена")
+		return nil, errors.New("auth proxy: no provider tokens")
 	}
 	providers := make(map[[32]byte]Provider, len(opts.Providers))
 	for _, provider := range opts.Providers {
 		if strings.TrimSpace(provider.ID) == "" || strings.TrimSpace(provider.Token) == "" {
-			return nil, errors.New("auth-прокси: provider должен иметь непустые ID и Token")
+			return nil, errors.New("auth proxy: provider ID and token are required")
 		}
 		if hasControlChars(provider.ID) {
-			return nil, errors.New("auth-прокси: ID provider содержит управляющие символы")
+			return nil, errors.New("auth proxy: provider ID contains control characters")
 		}
 		if invalidToken(provider.Token) {
-			return nil, errors.New("auth-прокси: токен provider содержит пробелы или управляющие символы")
+			return nil, errors.New("auth proxy: provider token contains spaces or control characters")
 		}
 		if hasControlChars(provider.APIKey) {
-			return nil, errors.New("auth-прокси: API-ключ provider содержит управляющие символы")
+			return nil, errors.New("auth proxy: provider API key contains control characters")
 		}
 		hash := sha256.Sum256([]byte(provider.Token))
 		if _, exists := providers[hash]; exists {
-			return nil, errors.New("auth-прокси: обнаружен дублирующийся токен provider")
+			return nil, errors.New("auth proxy: duplicate provider token")
 		}
 		providers[hash] = provider
 	}
@@ -191,11 +191,11 @@ func newServer(opts Options) (*Server, error) {
 		if len(opts.RootCAsPEM) > 0 {
 			pool := x509.NewCertPool()
 			if !pool.AppendCertsFromPEM(opts.RootCAsPEM) {
-				return nil, errors.New("auth-прокси: некорректный CA-сертификат upstream")
+				return nil, errors.New("auth proxy: invalid upstream CA certificate")
 			}
 			tlsConfig.RootCAs = pool
 		} else if !opts.InsecureSkipVerify {
-			return nil, errors.New("auth-прокси: не передан CA-сертификат upstream")
+			return nil, errors.New("auth proxy: missing upstream CA certificate")
 		}
 	}
 	maxBody := opts.MaxBodyBytes
@@ -211,10 +211,10 @@ func newServer(opts Options) (*Server, error) {
 		upstreamTimeout = defaultUpstreamTimeout
 	}
 	if opts.MaxRequestsTotal < 0 {
-		return nil, errors.New("auth-прокси: max_requests_total не может быть отрицательным")
+		return nil, errors.New("auth proxy: max_requests_total cannot be negative")
 	}
 	if opts.MaxConcurrent < 0 {
-		return nil, errors.New("auth-прокси: max_concurrent_requests не может быть отрицательным")
+		return nil, errors.New("auth proxy: max_concurrent_requests cannot be negative")
 	}
 	audit := opts.AuditWriter
 	if audit == nil {

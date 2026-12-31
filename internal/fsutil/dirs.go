@@ -18,7 +18,7 @@ import (
 // writes inside the intended directory.
 func EnsureSubdirectory(root string, perm os.FileMode, names ...string) error {
 	if root == "" {
-		return errors.New("пустой корневой каталог")
+		return errors.New("empty root directory")
 	}
 	if err := os.MkdirAll(root, perm); err != nil {
 		return err
@@ -30,7 +30,7 @@ func EnsureSubdirectory(root string, perm os.FileMode, names ...string) error {
 	for _, name := range names {
 		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) ||
 			filepath.Base(name) != name {
-			return fmt.Errorf("некорректный компонент пути %q", name)
+			return fmt.Errorf("invalid path component %q", name)
 		}
 		current = filepath.Join(current, name)
 		if err := os.Mkdir(current, perm); err != nil && !errors.Is(err, os.ErrExist) {
@@ -49,7 +49,7 @@ func ensureRealDir(path string, perm os.FileMode) error {
 		return err
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return fmt.Errorf("%s не является обычным каталогом (симлинк запрещён)", path)
+		return fmt.Errorf("%s must be a regular directory (symlinks are forbidden)", path)
 	}
 	_ = os.Chmod(path, perm)
 	return nil

@@ -345,7 +345,7 @@ func TestPullImageRejectsWrongPlatformSingleImage(t *testing.T) {
 	if err := remote.Write(ref, img); err != nil {
 		t.Fatalf("push: %v", err)
 	}
-	if _, _, err := PullImage(context.Background(), refStr, PullOptions{Platform: PlatformForArch("amd64")}); err == nil || !strings.Contains(err.Error(), "архитектуру") {
+	if _, _, err := PullImage(context.Background(), refStr, PullOptions{Platform: PlatformForArch("amd64")}); err == nil || !strings.Contains(err.Error(), "architecture") {
 		t.Fatalf("expected architecture mismatch error, got %v", err)
 	}
 	if _, _, err := PullImage(context.Background(), refStr, PullOptions{Platform: PlatformForArch("arm64")}); err != nil {

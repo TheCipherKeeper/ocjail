@@ -38,7 +38,7 @@ func loadCAPool(path string) (*x509.CertPool, error) {
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(pem) {
-		return nil, errors.New("PEM не содержит сертификатов")
+		return nil, errors.New("PEM contains no certificates")
 	}
 	return pool, nil
 }
@@ -114,11 +114,11 @@ func checkBlockedGroup(name string, targets []probeTarget, timeout time.Duration
 	}
 	switch {
 	case len(reachable) > 0:
-		doctorFail(fmt.Sprintf("%s: доступны — %s", name, strings.Join(reachable, ", ")))
+		doctorFail(fmt.Sprintf("%s: reachable destinations: %s", name, strings.Join(reachable, ", ")))
 	case len(timeouts) > 0:
-		doctorWarn(fmt.Sprintf("%s: нет подтверждения сетевой политики — %s", name, strings.Join(timeouts, ", ")))
+		doctorWarn(fmt.Sprintf("%s: network policy could not be verified for %s", name, strings.Join(timeouts, ", ")))
 	default:
-		doctorPass(fmt.Sprintf("%s: заблокированы (%d)", name, blocked))
+		doctorPass(fmt.Sprintf("%s: blocked destinations (%d)", name, blocked))
 	}
 }
 
@@ -157,18 +157,18 @@ func runDoctor() int {
 	caPool, caErr := loadCAPool(guestCAPath)
 	if caErr != nil {
 		if tlsInsecure && errors.Is(caErr, os.ErrNotExist) {
-			doctorPass("CA не требуется (http endpoint или insecure_skip_verify)")
+			doctorPass("CA not required (HTTP or insecure_skip_verify)")
 		} else {
-			doctorFail(fmt.Sprintf("некорректный CA-сертификат %s: %v", guestCAPath, caErr))
+			doctorFail(fmt.Sprintf("invalid CA certificate %s: %v", guestCAPath, caErr))
 		}
 	} else {
-		doctorPass("сертификат модели смонтирован и валиден")
+		doctorPass("model CA certificate is mounted and valid")
 	}
 
 	if entries, err := os.ReadDir(guestOpenCodeDir); err == nil && len(entries) > 0 {
-		doctorPass(fmt.Sprintf("конфиг OpenCode скопирован в %s (%d элем.)", guestOpenCodeDir, len(entries)))
+		doctorPass(fmt.Sprintf("OpenCode configuration copied to %s (%d entries)", guestOpenCodeDir, len(entries)))
 	} else {
-		doctorFail(fmt.Sprintf("конфиг OpenCode не скопирован в %s", guestOpenCodeDir))
+		doctorFail(fmt.Sprintf("OpenCode configuration missing from %s", guestOpenCodeDir))
 	}
 
 	if stdout, stderr, err := runCommand(15*time.Second, "/usr/local/bin/opencode", "--version"); err == nil {
@@ -176,13 +176,13 @@ func runDoctor() int {
 		if lines := strings.Split(strings.TrimSpace(string(stdout)), "\n"); len(lines) > 0 && strings.TrimSpace(lines[0]) != "" {
 			version = strings.TrimSpace(lines[0])
 		}
-		doctorPass(fmt.Sprintf("OpenCode запускается внутри microVM (%s)", version))
+		doctorPass(fmt.Sprintf("OpenCode runs in the microVM (%s)", version))
 	} else {
 		detail := strings.TrimSpace(string(stderr))
 		if detail == "" {
 			detail = err.Error()
 		}
-		doctorFail(fmt.Sprintf("OpenCode не запускается внутри microVM: %s", detail))
+		doctorFail(fmt.Sprintf("OpenCode failed to start in the microVM: %s", detail))
 	}
 
 	for _, tool := range []struct {
@@ -199,18 +199,18 @@ func runDoctor() int {
 			if lines := strings.Split(strings.TrimSpace(string(stdout)), "\n"); len(lines) > 0 && strings.TrimSpace(lines[0]) != "" {
 				version = strings.TrimSpace(lines[0])
 			}
-			doctorPass(fmt.Sprintf("%s установлен (%s)", tool.label, version))
+			doctorPass(fmt.Sprintf("%s installed (%s)", tool.label, version))
 		} else {
 			detail := strings.TrimSpace(string(stderr))
 			if detail == "" {
 				detail = err.Error()
 			}
-			doctorFail(fmt.Sprintf("%s недоступен: %s", tool.label, detail))
+			doctorFail(fmt.Sprintf("%s unavailable: %s", tool.label, detail))
 		}
 	}
 
 	if os.Getenv("OCJAIL_DISABLE_DOCKER") == "1" {
-		doctorPass("Docker отключён")
+		doctorPass("Docker disabled")
 	} else if _, _, err := runCommand(10*time.Second, "docker", "info"); err == nil {
 		ver := "?"
 		if stdout, _, err := runCommand(10*time.Second, "docker", "version", "--format", "{{.Server.Version}}"); err == nil {
@@ -218,15 +218,15 @@ func runDoctor() int {
 				ver = v
 			}
 		}
-		doctorPass(fmt.Sprintf("Docker daemon работает внутри microVM (%s)", ver))
+		doctorPass(fmt.Sprintf("Docker daemon running in the microVM (%s)", ver))
 	} else {
-		doctorFail("Docker daemon недоступен внутри microVM")
+		doctorFail("Docker daemon unavailable in the microVM")
 	}
 
 	if _, err := os.Stat(guestPreloadPath); err == nil {
 		entries, readErr := readPreloadManifest(guestPreloadPath)
 		if readErr != nil {
-			doctorFail("не удалось прочитать манифест preload Docker-образов")
+			doctorFail("cannot read Docker preload manifest")
 		} else {
 			var missing []string
 			for _, entry := range entries {
@@ -239,22 +239,22 @@ func runDoctor() int {
 				}
 			}
 			if len(missing) > 0 {
-				doctorFail("preload Docker-образы отсутствуют: " + strings.Join(missing, ", "))
+				doctorFail("missing preloaded Docker images: " + strings.Join(missing, ", "))
 			} else if len(entries) > 0 {
-				doctorPass(fmt.Sprintf("preload Docker-образы загружены (%d)", len(entries)))
+				doctorPass(fmt.Sprintf("Docker images loaded (%d)", len(entries)))
 			}
 		}
 	}
 
 	if _, _, err := runCommand(10*time.Second, "tcpdump", "--version"); err == nil {
-		doctorPass("tcpdump установлен")
+		doctorPass("tcpdump installed")
 	} else {
-		doctorFail("tcpdump недоступен")
+		doctorFail("tcpdump unavailable")
 	}
 	if _, _, err := runCommand(10*time.Second, "tcpdump", "-D"); err == nil {
-		doctorPass("tcpdump видит интерфейсы")
+		doctorPass("tcpdump can list interfaces")
 	} else {
-		doctorFail("tcpdump не может перечислить интерфейсы")
+		doctorFail("tcpdump cannot list interfaces")
 	}
 
 	proxyMode := os.Getenv("OCJAIL_MODEL_PROXY") == "1"
@@ -301,16 +301,16 @@ func runDoctor() int {
 	}
 	if modelOK {
 		if proxyMode {
-			doctorPass(fmt.Sprintf("модель доступна через auth-прокси (HTTP %s)", modelCode))
+			doctorPass(fmt.Sprintf("model reachable through the auth proxy (HTTP %s)", modelCode))
 		} else {
-			doctorPass(fmt.Sprintf("модель доступна через egress-политику (HTTP %s)", modelCode))
+			doctorPass(fmt.Sprintf("egress policy permits model access (HTTP %s)", modelCode))
 		}
 	} else {
-		doctorFail(fmt.Sprintf("модель недоступна или неверный URL (HTTP %s)", modelCode))
+		doctorFail(fmt.Sprintf("model unreachable or invalid URL (HTTP %s)", modelCode))
 	}
 
 	checkBlockedGroup("example.com", []probeTarget{{"example.com", "https://example.com/"}}, 5*time.Second)
-	checkBlockedGroup("прямой внешний IP", []probeTarget{{"1.1.1.1 (Cloudflare)", "http://1.1.1.1/"}}, 3*time.Second)
+	checkBlockedGroup("external IP address", []probeTarget{{"1.1.1.1 (Cloudflare)", "http://1.1.1.1/"}}, 3*time.Second)
 
 	allowDNS := os.Getenv("OCJAIL_ALLOW_DNS") == "1"
 	dnsCtx, dnsCancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -319,15 +319,15 @@ func runDoctor() int {
 	dnsCancel()
 	if allowDNS {
 		if dnsErr == nil {
-			doctorPass("DNS разрешён политикой и работает")
+			doctorPass("DNS is allowed and working")
 		} else {
-			doctorFail("DNS разрешён политикой, но имена не резолвятся")
+			doctorFail("DNS is allowed but name resolution failed")
 		}
 	} else {
 		if dnsErr == nil {
-			doctorFail("DNS работает, хотя доменных правил нет")
+			doctorFail("DNS works without domain rules")
 		} else {
-			doctorWarn("DNS-запрос не выполнен, причина блокировки не подтверждена")
+			doctorWarn("DNS lookup failed. Policy enforcement is unconfirmed")
 		}
 	}
 
@@ -337,13 +337,13 @@ func runDoctor() int {
 		{"Yandex (5.255.255.242)", "http://5.255.255.242/"},
 		{"VK (87.240.190.78)", "http://87.240.190.78/"},
 	}
-	checkBlockedGroup("RU-сегмент (IP)", ruIPs, 3*time.Second)
+	checkBlockedGroup("Yandex and VK IP addresses", ruIPs, 3*time.Second)
 
 	engIPs := []probeTarget{
 		{"Cloudflare (1.1.1.1)", "http://1.1.1.1/"},
 		{"Google (142.250.72.14)", "http://142.250.72.14/"},
 	}
-	checkBlockedGroup("ENG-сегмент (IP)", engIPs, 3*time.Second)
+	checkBlockedGroup("Cloudflare and Google IP addresses", engIPs, 3*time.Second)
 
 	var ruDomains, engDomains []probeTarget
 	for _, d := range []string{"ya.ru", "mail.ru", "vk.com"} {
@@ -352,22 +352,22 @@ func runDoctor() int {
 	for _, d := range []string{"google.com", "github.com", "cloudflare.com"} {
 		engDomains = append(engDomains, probeTarget{d, "https://" + d + "/"})
 	}
-	checkBlockedGroup("RU-домены", ruDomains, 4*time.Second)
-	checkBlockedGroup("ENG-домены", engDomains, 4*time.Second)
+	checkBlockedGroup("Russian domains", ruDomains, 4*time.Second)
+	checkBlockedGroup("International domains", engDomains, 4*time.Second)
 
 	if os.Getenv("OCJAIL_WORKSPACE_READONLY") == "1" {
-		doctorPass("/workspace настроен только для чтения, запись не проверялась")
+		doctorPass("/workspace configured read-only, write test skipped")
 	} else if err := probeWrite("/workspace"); err != nil {
-		doctorFail(fmt.Sprintf("проверка записи /workspace: %v", err))
+		doctorFail(fmt.Sprintf("/workspace write test failed: %v", err))
 	} else {
-		doctorPass("/workspace доступен на запись")
+		doctorPass("/workspace is writable")
 	}
 
 	if hostHome := os.Getenv("OCJAIL_HOST_HOME"); hostHome != "" && hostHome != "/root" {
 		if _, err := os.Stat(hostHome); os.IsNotExist(err) {
-			doctorPass("хостовый HOME не проброшен")
+			doctorPass("host home directory not visible")
 		} else {
-			doctorFail(fmt.Sprintf("хостовый HOME виден внутри microVM: %s", hostHome))
+			doctorFail(fmt.Sprintf("host home directory visible in the microVM: %s", hostHome))
 		}
 	}
 

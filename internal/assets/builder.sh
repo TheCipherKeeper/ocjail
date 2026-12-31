@@ -49,7 +49,7 @@ fetch_cached() {
     curl -fsSL --retry 3 --retry-delay 2 "$url" -o "$tmp"
     mv "$tmp" "$dest"
   else
-    echo "[builder] из кэша: $name" >&2
+    echo "[builder] cached: $name" >&2
   fi
   printf '%s' "$dest"
 }

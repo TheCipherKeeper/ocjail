@@ -27,7 +27,7 @@ const (
 	maxKeyFileBytes = 64 << 10
 )
 
-var errFileTooLarge = errors.New("файл слишком большой")
+var errFileTooLarge = errors.New("file too large")
 
 // readLimitedFile reads at most limit bytes, failing if the file grows beyond
 // the limit between open and read.
@@ -42,7 +42,7 @@ func readLimitedFile(path string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(raw)) > limit {
-		return nil, fmt.Errorf("%w (максимум %d байт)", errFileTooLarge, limit)
+		return nil, fmt.Errorf("%w (maximum %d bytes)", errFileTooLarge, limit)
 	}
 	return raw, nil
 }
@@ -73,7 +73,7 @@ func Prepare(cfg *config.Config) (*Plan, error) {
 	configDir := cfg.OpenCode.ConfigDir
 	info, err := os.Stat(configDir)
 	if err != nil || !info.IsDir() {
-		return nil, config.Errorf("auth-прокси: каталог [opencode].config_dir не найден: %s", configDir)
+		return nil, config.Errorf("auth proxy: [opencode].config_dir not found: %s", configDir)
 	}
 	configFileName, configPath, err := findConfigFile(configDir)
 	if err != nil {
@@ -82,17 +82,17 @@ func Prepare(cfg *config.Config) (*Plan, error) {
 	rawFile, err := readLimitedFile(configPath, maxConfigBytes)
 	if err != nil {
 		if errors.Is(err, errFileTooLarge) {
-			return nil, config.Errorf("auth-прокси: файл %s слишком большой (максимум %d байт)", configPath, maxConfigBytes)
+			return nil, config.Errorf("auth proxy: file %s too large (maximum %d bytes)", configPath, maxConfigBytes)
 		}
-		return nil, config.Errorf("auth-прокси: не удалось прочитать %s: %v", configPath, err)
+		return nil, config.Errorf("auth proxy: cannot read %s: %v", configPath, err)
 	}
 	strictJSON, err := jsonc.ToJSON(rawFile)
 	if err != nil {
-		return nil, config.Errorf("auth-прокси: не удалось разобрать %s: %v", configPath, err)
+		return nil, config.Errorf("auth proxy: cannot parse %s: %v", configPath, err)
 	}
 	doc, err := decodeDocument(strictJSON)
 	if err != nil {
-		return nil, config.Errorf("auth-прокси: не удалось разобрать %s: %v", configPath, err)
+		return nil, config.Errorf("auth proxy: cannot parse %s: %v", configPath, err)
 	}
 
 	plan := &Plan{
@@ -103,7 +103,7 @@ func Prepare(cfg *config.Config) (*Plan, error) {
 	usedEnvNames := map[string]struct{}{}
 	endpointURL := strings.TrimRight(strings.TrimSpace(cfg.Endpoint.URL), "/")
 	matched := 0
-	// v2 config uses providers.<id>.settings; legacy config used provider.<id>.options.
+	// Sanitize credentials in both OpenCode provider layouts, including mixed files.
 	sections := []struct {
 		key         string
 		settingsKey string
@@ -118,7 +118,7 @@ func Prepare(cfg *config.Config) (*Plan, error) {
 		}
 		providersMap, ok := rawSection.(map[string]any)
 		if !ok {
-			return nil, config.Errorf("auth-прокси: поле %q в %s должно быть объектом", section.key, configPath)
+			return nil, config.Errorf("auth proxy: field %q in %s must be an object", section.key, configPath)
 		}
 		ids := make([]string, 0, len(providersMap))
 		for id := range providersMap {
@@ -138,7 +138,7 @@ func Prepare(cfg *config.Config) (*Plan, error) {
 			apiKeyStr, _ := apiKeyValue.(string)
 			if hasKey && apiKeyValue != nil {
 				if _, ok := apiKeyValue.(string); !ok {
-					return nil, config.Errorf("auth-прокси: %s.%s.%s.apiKey должен быть строкой", section.key, id, section.settingsKey)
+					return nil, config.Errorf("auth proxy: %s.%s.%s.apiKey must be a string", section.key, id, section.settingsKey)
 				}
 			}
 			// Never copy key files referenced by any provider, even non-proxied ones.
@@ -168,7 +168,7 @@ func Prepare(cfg *config.Config) (*Plan, error) {
 			envName := uniqueEnvName(id, usedEnvNames)
 			token, err := randomToken()
 			if err != nil {
-				return nil, config.Errorf("auth-прокси: не удалось сгенерировать токен: %v", err)
+				return nil, config.Errorf("auth proxy: cannot generate a token: %v", err)
 			}
 			plan.providers = append(plan.providers, Provider{
 				ID:      id,
@@ -183,13 +183,13 @@ func Prepare(cfg *config.Config) (*Plan, error) {
 	}
 	if matched == 0 {
 		return nil, config.Errorf(
-			"auth-прокси включён, но в %s нет ни одного provider с baseURL = %s",
+			"auth proxy enabled but %s has no provider with baseURL = %s",
 			configPath, endpointURL,
 		)
 	}
 	sanitized, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		return nil, config.Errorf("auth-прокси: не удалось сериализовать конфиг: %v", err)
+		return nil, config.Errorf("auth proxy: cannot encode configuration: %v", err)
 	}
 	plan.sanitizedConfig = append(sanitized, '\n')
 	return plan, nil
@@ -205,16 +205,16 @@ func (p *Plan) Providers() []Provider {
 // OCJAIL_PROXY_URL and one token variable per provider.
 func (p *Plan) Materialize(proxyURL string) (string, map[string]string, func(), error) {
 	if strings.TrimSpace(proxyURL) == "" {
-		return "", nil, nil, config.Errorf("auth-прокси: пустой proxy URL")
+		return "", nil, nil, config.Errorf("auth proxy: empty proxy URL")
 	}
 	tmpDir, err := os.MkdirTemp("", "ocjail-opencode-*")
 	if err != nil {
-		return "", nil, nil, config.Errorf("auth-прокси: не удалось создать временный каталог конфига: %v", err)
+		return "", nil, nil, config.Errorf("auth proxy: cannot create temporary configuration directory: %v", err)
 	}
 	cleanup := func() { _ = os.RemoveAll(tmpDir) }
 	if err := os.Chmod(tmpDir, 0o700); err != nil {
 		cleanup()
-		return "", nil, nil, config.Errorf("auth-прокси: не удалось выставить права на %s: %v", tmpDir, err)
+		return "", nil, nil, config.Errorf("auth proxy: cannot set permissions on %s: %v", tmpDir, err)
 	}
 	if err := copyFilteredTree(p.hostConfigDir, tmpDir, p.configFileName, p.secretFiles); err != nil {
 		cleanup()
@@ -223,7 +223,7 @@ func (p *Plan) Materialize(proxyURL string) (string, map[string]string, func(), 
 	configTarget := filepath.Join(tmpDir, p.configFileName)
 	if err := os.WriteFile(configTarget, p.sanitizedConfig, 0o600); err != nil {
 		cleanup()
-		return "", nil, nil, config.Errorf("auth-прокси: не удалось записать %s: %v", configTarget, err)
+		return "", nil, nil, config.Errorf("auth proxy: cannot write %s: %v", configTarget, err)
 	}
 	env := map[string]string{proxyURLEnv: proxyURL}
 	for _, provider := range p.providers {
@@ -242,7 +242,7 @@ func findConfigFile(configDir string) (string, string, error) {
 	switch {
 	case hasJSONC && hasJSON:
 		return "", "", config.Errorf(
-			"auth-прокси: в %s найдены одновременно opencode.jsonc и opencode.json; оставь один файл", configDir,
+			"auth proxy: %s contains both opencode.jsonc and opencode.json. Keep only one", configDir,
 		)
 	case hasJSONC:
 		return "opencode.jsonc", jsoncPath, nil
@@ -250,7 +250,7 @@ func findConfigFile(configDir string) (string, string, error) {
 		return "opencode.json", jsonPath, nil
 	default:
 		return "", "", config.Errorf(
-			"auth-прокси: в %s нет opencode.json или opencode.jsonc — нечего настраивать на прокси", configDir,
+			"auth proxy: %s has no opencode.json or opencode.jsonc", configDir,
 		)
 	}
 }
@@ -263,12 +263,12 @@ func decodeDocument(strictJSON []byte) (map[string]any, error) {
 		return nil, err
 	}
 	if doc == nil {
-		return nil, fmt.Errorf("ожидается JSON-объект")
+		return nil, fmt.Errorf("expected a JSON object")
 	}
 	var trailing any
 	if err := dec.Decode(&trailing); err != io.EOF {
 		if err == nil {
-			return nil, fmt.Errorf("ожидается один JSON-объект без данных после него")
+			return nil, fmt.Errorf("expected one JSON object with no trailing data")
 		}
 		return nil, err
 	}
@@ -307,7 +307,7 @@ func expandHome(p string) string {
 func resolveHostPath(p, baseDir string) (string, error) {
 	p = strings.TrimSpace(p)
 	if p == "" {
-		return "", fmt.Errorf("пустой путь")
+		return "", fmt.Errorf("empty path")
 	}
 	p = expandHome(p)
 	if !filepath.IsAbs(p) {
@@ -325,7 +325,7 @@ func resolveHostPath(p, baseDir string) (string, error) {
 
 func validateResolvedKey(key, providerID string) (string, error) {
 	if strings.ContainsAny(key, "\r\n\x00") {
-		return "", config.Errorf("auth-прокси: apiKey провайдера %s содержит недопустимые управляющие символы", providerID)
+		return "", config.Errorf("auth proxy: apiKey for provider %s contains control characters", providerID)
 	}
 	return key, nil
 }
@@ -336,7 +336,7 @@ func resolveAPIKey(value any, configDir, providerID string) (string, error) {
 	}
 	s, ok := value.(string)
 	if !ok {
-		return "", config.Errorf("auth-прокси: apiKey провайдера %s должен быть строкой", providerID)
+		return "", config.Errorf("auth proxy: apiKey for provider %s must be a string", providerID)
 	}
 	if s == "" {
 		return "", nil
@@ -344,33 +344,33 @@ func resolveAPIKey(value any, configDir, providerID string) (string, error) {
 	if fileRef, ok := parseFileRef(s); ok {
 		keyPath, err := resolveHostPath(fileRef, configDir)
 		if err != nil {
-			return "", config.Errorf("auth-прокси: некорректный путь к ключу провайдера %s", providerID)
+			return "", config.Errorf("auth proxy: invalid key path for provider %s", providerID)
 		}
 		raw, err := readLimitedFile(keyPath, maxKeyFileBytes)
 		if err != nil {
 			if errors.Is(err, errFileTooLarge) {
 				return "", config.Errorf(
-					"auth-прокси: файл ключа провайдера %s слишком большой (максимум %d байт): %s",
+					"auth proxy: key file for provider %s too large (maximum %d bytes): %s",
 					providerID, maxKeyFileBytes, keyPath,
 				)
 			}
-			return "", config.Errorf("auth-прокси: не удалось прочитать ключ провайдера %s (%s): %v", providerID, keyPath, err)
+			return "", config.Errorf("auth proxy: cannot read key for provider %s (%s): %v", providerID, keyPath, err)
 		}
 		key := strings.TrimSpace(string(raw))
 		if key == "" {
-			return "", config.Errorf("auth-прокси: файл ключа провайдера %s пуст: %s", providerID, keyPath)
+			return "", config.Errorf("auth proxy: empty key file for provider %s: %s", providerID, keyPath)
 		}
 		return validateResolvedKey(key, providerID)
 	}
 	if envName, ok := parseEnvRef(s); ok {
 		if envName == "" {
-			return "", config.Errorf("auth-прокси: пустое имя переменной окружения в apiKey провайдера %s", providerID)
+			return "", config.Errorf("auth proxy: empty environment variable name in apiKey for provider %s", providerID)
 		}
 		// #nosec G101 -- reading a configured secret from the host environment is intended.
 		key := os.Getenv(envName)
 		if key == "" {
 			return "", config.Errorf(
-				"auth-прокси: переменная окружения %s для apiKey провайдера %s не задана или пуста",
+				"auth proxy: environment variable %s for provider %s is unset or empty",
 				envName, providerID,
 			)
 		}
@@ -479,7 +479,7 @@ func copyFilteredTree(src, dst, configFileName string, secretFiles map[string]st
 		case info.Mode().IsRegular():
 			return copyFile(path, target, info.Mode().Perm())
 		default:
-			return fmt.Errorf("auth-proxy: неподдерживаемый тип файла в config_dir: %s", path)
+			return fmt.Errorf("auth proxy: unsupported file type in config_dir: %s", path)
 		}
 	})
 }

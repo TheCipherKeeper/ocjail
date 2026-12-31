@@ -82,7 +82,7 @@ func streamExec(
 			killCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_ = handle.Kill(killCtx)
 			cancel()
-			return fmt.Errorf("вывод команды превысил лимит %d байт: %w", maxOutputBytes, ErrOutputLimit)
+			return fmt.Errorf("command output exceeded %d bytes: %w", maxOutputBytes, ErrOutputLimit)
 		}
 		return nil
 	}
@@ -104,7 +104,7 @@ func streamExec(
 				return -1, err
 			}
 		case microsandbox.ExecEventFailed:
-			message := "не удалось запустить " + cmd
+			message := "cannot start " + cmd
 			if event.Failure != nil && event.Failure.Message != "" {
 				message = event.Failure.Message
 			}
@@ -114,7 +114,7 @@ func streamExec(
 			exited = true
 		case microsandbox.ExecEventDone:
 			if !exited {
-				return -1, fmt.Errorf("процесс завершился без кода возврата")
+				return -1, fmt.Errorf("process ended without an exit code")
 			}
 			return exitCode, nil
 		}

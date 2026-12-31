@@ -37,7 +37,7 @@ func writeImageLock(cfg *config.Config, archive, binary, spec string) error {
 		if os.IsExist(err) {
 			actual, checkErr := FileSHA256(target)
 			if checkErr != nil || actual != sum {
-				return config.Errorf("повреждён архив %s", target)
+				return config.Errorf("corrupt archive %s", target)
 			}
 		} else if err := os.Rename(archive, target); err != nil {
 			return err
@@ -54,31 +54,31 @@ func readImageLock(cfg *config.Config, spec string) (imageLock, string, error) {
 	var lock imageLock
 	info, err := os.Lstat(lockPath(cfg))
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
-		return lock, "", config.Errorf("нет корректного ocjail.lock")
+		return lock, "", config.Errorf("missing or invalid ocjail.lock")
 	}
 	raw, err := os.ReadFile(lockPath(cfg))
 	if err != nil {
 		return lock, "", err
 	}
 	if json.Unmarshal(raw, &lock) != nil || lock.Schema != 1 || lock.Arch != runtime.GOARCH || lock.Spec != spec {
-		return lock, "", config.Errorf("ocjail.lock несовместим с архитектурой или спецификацией образа")
+		return lock, "", config.Errorf("ocjail.lock does not match the architecture or image specification")
 	}
 	for _, sum := range []string{lock.Binary, lock.Archive} {
 		if _, err := hex.DecodeString(sum); err != nil || len(sum) != 64 {
-			return lock, "", config.Errorf("повреждён SHA-256 в ocjail.lock")
+			return lock, "", config.Errorf("invalid SHA-256 in ocjail.lock")
 		}
 	}
 	if cfg.OpenCode.BinarySHA256 != "" && cfg.OpenCode.BinarySHA256 != lock.Binary {
-		return lock, "", config.Errorf("OpenCode в ocjail.lock не соответствует binary_sha256")
+		return lock, "", config.Errorf("OpenCode in ocjail.lock does not match binary_sha256")
 	}
 	path := filepath.Join(config.CacheDir(), "locked", lock.Archive+".tar")
 	info, err = os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return lock, "", config.Errorf("не найден зафиксированный архив %s", path)
+		return lock, "", config.Errorf("locked archive not found: %s", path)
 	}
 	actual, err := FileSHA256(path)
 	if err != nil || actual != lock.Archive {
-		return lock, "", config.Errorf("неверный SHA-256 архива %s", path)
+		return lock, "", config.Errorf("SHA-256 mismatch for archive %s", path)
 	}
 	return lock, path, nil
 }

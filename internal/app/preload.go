@@ -28,7 +28,7 @@ func validCachedTar(path string) bool {
 func preparePreloadArchives(ctx context.Context, cfg *config.Config, pull ImagePuller, refresh bool) ([]preload.Entry, error) {
 	cacheRoot := config.CacheDir()
 	if err := fsutil.EnsureSubdirectory(cacheRoot, 0o700, "preloads"); err != nil {
-		return nil, config.Errorf("не удалось подготовить кэш preload-образов %s: %v", cacheRoot, err)
+		return nil, config.Errorf("cannot prepare preload cache %s: %v", cacheRoot, err)
 	}
 	preloadCacheDir := filepath.Join(cacheRoot, "preloads")
 	if pull == nil {
@@ -42,23 +42,23 @@ func preparePreloadArchives(ctx context.Context, cfg *config.Config, pull ImageP
 	}
 	entries, err := preload.Entries(cfg.Docker.Preload)
 	if err != nil {
-		return nil, config.Errorf("некорректная ссылка preload-образа: %v", err)
+		return nil, config.Errorf("invalid preload image reference: %v", err)
 	}
 	for index, entry := range entries {
 		filename := filepath.Base(entry.File)
 		tarPath := filepath.Join(preloadCacheDir, filename)
 		if !refresh && validCachedTar(tarPath) {
-			fmt.Printf("[images] из кэша: %s\n", entry.Ref)
+			fmt.Printf("[images] cached: %s\n", entry.Ref)
 			continue
 		}
 		fmt.Printf("[images] pull %s\n", entry.Ref)
 		if err := pull(ctx, entry.Ref, tarPath); err != nil {
-			return nil, config.Errorf("не удалось скачать preload-образ %s: %v", entry.Ref, err)
+			return nil, config.Errorf("cannot download preload image %s: %v", entry.Ref, err)
 		}
 		if !validCachedTar(tarPath) {
-			return nil, config.Errorf("preload-образ [%d] %s не был сохранён в %s", index, entry.Ref, tarPath)
+			return nil, config.Errorf("preload image [%d] %s was not saved to %s", index, entry.Ref, tarPath)
 		}
-		fmt.Printf("[images] сохранён в кэш: %s\n", tarPath)
+		fmt.Printf("[images] saved to cache: %s\n", tarPath)
 	}
 	manifest, err := preload.ManifestJSON(entries)
 	if err != nil {
@@ -66,7 +66,7 @@ func preparePreloadArchives(ctx context.Context, cfg *config.Config, pull ImageP
 	}
 	manifestPath := filepath.Join(preloadCacheDir, "docker-preload.json")
 	if err := fsutil.WriteTextAtomic(manifestPath, manifest, 0o600); err != nil {
-		return nil, config.Errorf("не удалось записать манифест preload %s: %v", manifestPath, err)
+		return nil, config.Errorf("cannot write preload manifest %s: %v", manifestPath, err)
 	}
 	return entries, nil
 }

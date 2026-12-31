@@ -1,12 +1,10 @@
-# Изменения
+## ocjail 1.0.0-alpha.2
 
-## 1.0.0-alpha.1
+This prerelease targets Windows x64, Linux x64 and ARM64, and Apple Silicon Macs. The native microVM acceptance suite still requires dedicated hardware.
 
-- Разделены проекты, поколения образов, история и ротация журналов. Появились блокировки и откат на одну сборку.
-- Добавлены проверка доверия к конфигурации, профили standard и strict, рабочая копия с отчётом об изменениях и квоты записи.
-- Исправлены повторное использование ELF от другого URL, проверка SHA-256 после замены кэша и перезапись фиксированного пути в doctor.
-- Добавлены команды управления сессиями, локальной диагностики, обновления, переноса готовой сборки и очистки прерванных сборок.
-- Добавлены проверки гипервизора Windows и macOS, режим без Docker и генерация шаблона под архитектуру гостя.
-- Подготовлены сборки GitHub Actions, черновики релизов и отдельный сценарий нативных испытаний.
+- All CLI output, errors, guest diagnostics and documentation are now in English.
+- New configurations default to the standard security profile. Direct model access requires an explicit custom profile.
+- Project state, image generations, workspace copies and session controls are documented in the README.
+- Passing CI builds publish new prerelease versions automatically. Stable versions require a matching Git tag.
 
-Переход с 0.17.4 требует нового trust и apply. Подробнее в [README](README.md).
+Download the executable for your host, verify it against `SHA256SUMS`, then run `ocjail doctor --host`. On Linux and macOS, make the binary executable with `chmod +x` first. The accompanying `.cdx.json` and `.modules.txt` files describe the Go dependencies of each host executable.

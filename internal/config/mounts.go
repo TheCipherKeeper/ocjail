@@ -26,34 +26,34 @@ func parseMounts(raw any, baseDir string) ([]MountConfig, error) {
 	}
 	items, ok := sliceValues(raw)
 	if !ok {
-		return nil, Errorf("mounts должен быть списком таблиц [[mounts]]")
+		return nil, Errorf("mounts must be an array of [[mounts]] tables")
 	}
 	result := make([]MountConfig, 0, len(items))
 	seenTargets := make(map[string]struct{}, len(items))
 	for index, item := range items {
 		table, ok := asTable(item)
 		if !ok {
-			return nil, Errorf("mounts[%d] должен быть таблицей [[mounts]]", index)
+			return nil, Errorf("mounts[%d] must be a [[mounts]] table", index)
 		}
 		if err := checkKeys(table, []string{"source", "target", "readonly"}, fmt.Sprintf("mounts[%d]", index)); err != nil {
 			return nil, err
 		}
 		sourceRaw, ok := table["source"].(string)
 		if !ok || strings.TrimSpace(sourceRaw) == "" || containsControlChar(sourceRaw) {
-			return nil, Errorf("mounts[%d].source должен быть путём к каталогу на хосте", index)
+			return nil, Errorf("mounts[%d].source must be a host directory path", index)
 		}
 		source := resolvePath(strings.TrimSpace(sourceRaw), baseDir)
 
 		targetRaw, ok := table["target"].(string)
 		if !ok || !strings.HasPrefix(targetRaw, "/") || strings.HasPrefix(targetRaw, "//") || containsBadTargetChar(targetRaw) {
-			return nil, Errorf("mounts[%d].target должен быть абсолютным путём внутри microVM: %q", index, targetRaw)
+			return nil, Errorf("mounts[%d].target must be an absolute guest path: %q", index, targetRaw)
 		}
 		if hasParentSegment(targetRaw) {
-			return nil, Errorf("mounts[%d].target: недопустимый путь: %q", index, targetRaw)
+			return nil, Errorf("mounts[%d].target: invalid path: %q", index, targetRaw)
 		}
 		target := path.Clean(targetRaw)
 		if target == "/" {
-			return nil, Errorf("mounts[%d].target: недопустимый путь: %q", index, targetRaw)
+			return nil, Errorf("mounts[%d].target: invalid path: %q", index, targetRaw)
 		}
 		reserved := false
 		if _, exists := reservedMountTargets[target]; exists {
@@ -66,21 +66,21 @@ func parseMounts(raw any, baseDir string) ([]MountConfig, error) {
 			}
 		}
 		if reserved {
-			return nil, Errorf("mounts[%d].target: зарезервированный путь: %s", index, target)
+			return nil, Errorf("mounts[%d].target: reserved path: %s", index, target)
 		}
 		if _, exists := seenTargets[target]; exists {
-			return nil, Errorf("mounts[%d].target указан дважды: %s", index, target)
+			return nil, Errorf("duplicate mounts[%d].target: %s", index, target)
 		}
 		for prevIndex, prev := range result {
 			if strings.HasPrefix(target, prev.Target+"/") {
 				return nil, Errorf(
-					"mounts[%d].target %s вложен в mounts[%d].target %s: вложенные mount-точки не поддерживаются",
+					"mounts[%d].target %s is nested under mounts[%d].target %s",
 					index, target, prevIndex, prev.Target,
 				)
 			}
 			if strings.HasPrefix(prev.Target, target+"/") {
 				return nil, Errorf(
-					"mounts[%d].target %s вложен в mounts[%d].target %s: вложенные mount-точки не поддерживаются",
+					"mounts[%d].target %s is nested under mounts[%d].target %s",
 					prevIndex, prev.Target, index, target,
 				)
 			}
@@ -90,7 +90,7 @@ func parseMounts(raw any, baseDir string) ([]MountConfig, error) {
 		if value, exists := table["readonly"]; exists {
 			flag, ok := value.(bool)
 			if !ok {
-				return nil, Errorf("mounts[%d].readonly должен быть true или false", index)
+				return nil, Errorf("mounts[%d].readonly must be true or false", index)
 			}
 			readonly = flag
 		}

@@ -45,7 +45,7 @@ func (c *Config) CheckTrust() error {
 	}
 	raw, err := os.ReadFile(c.trustFile())
 	if err != nil || strings.TrimSpace(string(raw)) != digest {
-		return Errorf("проверьте ocjail.toml, CA, пути и mounts, затем выполните ocjail trust")
+		return Errorf("review ocjail.toml, the CA, paths and mounts, then run ocjail trust")
 	}
 	return nil
 }

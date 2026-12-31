@@ -1,45 +1,34 @@
-# Проверка и выпуск
+# Release process
 
-Текущая стадия — 1.0.0-alpha.1. Любой непроверенный пункт ниже остаётся открытым.
+[GitHub Actions](https://github.com/TheCipherKeeper/ocjail/actions/workflows/ci.yml) builds pull requests, pushes and manual runs. The matrix covers Windows x64, Linux x64 and ARM64, and macOS ARM64. Each job builds both guest helpers, compiles the host binary, runs vet and unit tests, and checks the CLI version. Linux x64 also runs the race detector with coverage.
 
-## Перенос в GitHub
+## Publishing
 
-Для переноса с историей используйте пакет Git из каталога поставки. Команды рассчитаны на пустой репозиторий и новую локальную папку. Замените OWNER своим именем.
+1. Set `VERSION` and the default version in `cmd/ocjail/main.go` to the same value. Update `CHANGELOG.md` for the release.
+2. For a prerelease, use a new version ending in `-alpha.N`, `-beta.N` or `-rc.N`. A successful push to `main` creates the tag and publishes the prerelease at the tested commit. An existing release is left untouched. Increment the version to publish new assets.
+3. For a stable version, complete the acceptance checklist and push a matching tag such as `v1.0.0` on the approved commit. A branch push alone cannot publish a stable release.
+4. Verify the [release](https://github.com/TheCipherKeeper/ocjail/releases) has four binaries, four module lists, four CycloneDX inventories and SHA256SUMS. The inventories cover host Go modules. The external runtime and guest packages require separate inventory. Public repositories also run GitHub build provenance attestation.
 
-```sh
-git clone ocjail-source-1.0.0-alpha.1.bundle ocjail
-cd ocjail
-git remote set-url origin https://github.com/OWNER/ocjail.git
-git push -u origin main
-```
+Pull requests and manual CI runs only produce temporary artifacts. If publication fails, check the release job and any draft created by the GitHub CLI. Resolve incomplete drafts before retrying. Never replace a published build with different bytes under the same version.
 
-Альтернатива — распаковать ZIP, сохранить скрытую папку `.github`, выполнить `git init -b main`, `git add .`, `git commit -m "Import ocjail alpha"`, затем `git remote add origin https://github.com/OWNER/ocjail.git` и `git push -u origin main`. У учётной записи должны быть права на запись workflows. Не добавляйте рабочие конфигурации и локальные кэши.
+Protect main, restrict tag creation and require review of workflow changes. Configure the native-acceptance environment to require approval and permit only protected main.
 
-## GitHub Actions
+## Native microVM tests
 
-- CI вызывается на push, pull request и вручную. Матрица содержит Windows x64, Linux x64 и arm64, macOS arm64. Требуется доступность выбранных runners в аккаунте.
-- Каждая сборка генерирует оба helper, запускает vet и тесты, проверяет версию CLI и сохраняет бинарник со списком модулей. Linux x64 дополнительно запускает race detector.
-- Push тега, совпадающего с `v` + VERSION, создаёт черновик с SHA256SUMS только после успешной матрицы. Выпуск вручную. CycloneDX в файлах .cdx.json охватывает модули Go хостового бинарника. Внешний runtime и гостевые пакеты требуют отдельной инвентаризации. Для публичных репозиториев добавлена аттестация происхождения артефактов через GitHub Actions.
-- Включите защиту main, обязательный CI, ревью изменений workflows и ограничение создания тегов. Для environment `native-acceptance` задайте проверяющего и разрешите только защищённую main.
+Use disposable self-hosted runners labeled `ocjail-test` and Windows, Linux or macOS. Do not expose these runners to untrusted pull requests. Install PowerShell 7, Git, Go, a C compiler and the host hypervisor.
 
-## Нативные испытания
+Outside the checkout, create a dedicated project with a marker file named `.ocjail-test-project`, test provider credentials and isolated paths. Set `OCJAIL_TEST_PROJECT` and `OCJAIL_CACHE_DIR` for the runner service. Review the TOML and run `ocjail trust` as the runner account. The test rebuilds the project and replaces its test lock file.
 
-Нужны изолированные одноразовые self-hosted runners с меткой `ocjail-test` и системной меткой Windows, Linux или macOS. Не предоставляйте эти машины непроверенным pull request. Должны быть установлены PowerShell 7, Git, Go, C compiler и работающий гипервизор.
+Start Native microVM acceptance from main with one cycle, then repeat with 100. For local testing after building, run `./scripts/acceptance.ps1 -Project <path> -Cycles 100`. Inspect doctor warnings separately from exit codes.
 
-Вне рабочего каталога runner подготовьте отдельный тестовый проект с файлом-маркером `.ocjail-test-project`, собственным TOML, тестовым провайдером, отдельными ключами и каталогами. Настройте `OCJAIL_TEST_PROJECT` и `OCJAIL_CACHE_DIR` в окружении службы. В тестовом проекте под пользователем runner предварительно проверьте конфиг и выполните `ocjail trust`. Workflow меняет тестовые образы и перезаписывает тестовый ocjail.lock.
+## Stable release checklist
 
-Запустите Native microVM acceptance из main. Сначала один цикл, затем 100. Для локальной проверки после сборки используйте `./scripts/acceptance.ps1 -Project <путь> -Cycles 100`. Скрипт проверяет коды возврата, предупреждения doctor разберите отдельно.
-
-## Допуск к стабильной версии
-
-- [ ] Вся матрица CI зелёная из чистого checkout. Проверены отдельные сборки arm64.
-- [ ] На каждой заявленной платформе пройдены 100 запусков, TUI, Ctrl+C и штатное завершение.
-- [ ] Пять проектов одновременно работают без смешивания образов, журналов и рабочих файлов.
-- [ ] За 24 часа нет устойчивого роста памяти, открытых файлов и оставшихся VM. Измерены холодный и повторный запуск.
-- [ ] Проверены отключение сети, нехватка места, повреждение кэша, остановка процесса на этапах сборки и откат.
-- [ ] Проверены реальные ограничения сети и записи, поведение read-only, отсутствие ключей в госте и журнале прокси.
-- [ ] Windows проходит пути с пробелами и кириллицей, ACL, junction и занятые файлы. Linux проходит KVM с непривилегированным пользователем. macOS проходит запуск подписанного приложения.
-- [ ] Для каждого релиза зафиксированы версии инструментов, подготовлены полный SBOM, подписи и проверка происхождения бинарников.
-- [ ] Проведено независимое ревью изоляции, утверждены лицензия и политика сопровождения.
-
-Тесты нагрузки, внешнее ревью, подпись платформенными ключами и публикация стабильной версии выполняются отдельно от CI.
+- [ ] Pass CI from a clean checkout, including both ARM64 targets.
+- [ ] Complete 100 launches per supported platform, including TUI, Ctrl+C and clean shutdown.
+- [ ] Run five projects together and confirm separate images, logs and working directories.
+- [ ] Measure cold and warm starts and check memory, file handles and orphaned VMs over 24 hours.
+- [ ] Exercise network loss, disk exhaustion, cache corruption, interrupted builds and rollback.
+- [ ] Verify networking, write quotas, read-only mounts and credential handling on real hosts.
+- [ ] Check Windows ACLs, junctions, locked files, spaces and Unicode paths. Check unprivileged KVM on Linux and signed binaries on macOS.
+- [ ] Record tool versions, produce a complete SBOM and verify platform signatures and provenance.
+- [ ] Complete independent security review and confirm licensing and support policy.

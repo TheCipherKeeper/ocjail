@@ -15,7 +15,7 @@ func CheckVirtualization() error {
 		info, err := os.Stat(kvm)
 		if err != nil || info.IsDir() {
 			return config.Errorf(
-				"нет /dev/kvm. Включи виртуализацию (VT-x/AMD-V) в BIOS/UEFI; в облачной VM нужно nested virtualization.",
+				"/dev/kvm missing. Enable VT-x or AMD-V in firmware. Cloud VMs require nested virtualization.",
 			)
 		}
 		f, err := os.OpenFile(kvm, os.O_RDWR, 0)
@@ -25,7 +25,7 @@ func CheckVirtualization() error {
 				user = "$USER"
 			}
 			return config.Errorf(
-				"/dev/kvm недоступен текущему пользователю. Добавь себя в группу kvm: sudo usermod -aG kvm %q и перелогинься.",
+				"Cannot access /dev/kvm. Join the kvm group with sudo usermod -aG kvm %q and sign in again.",
 				user,
 			)
 		}
@@ -34,18 +34,18 @@ func CheckVirtualization() error {
 	case "darwin":
 		if runtime.GOARCH != "arm64" {
 			return config.Errorf(
-				"microsandbox==0.8.5 поддерживает macOS только на Apple Silicon (arm64, macOS 14+).",
+				"microsandbox 0.8.5 requires Apple Silicon and macOS 14 or later.",
 			)
 		}
 		return checkNativeHypervisor()
 	case "windows":
 		if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
-			return config.Errorf("microsandbox==0.8.5 поддерживает Windows x64/arm64.")
+			return config.Errorf("microsandbox 0.8.5 requires Windows x64 or arm64.")
 		}
 		return checkNativeHypervisor()
 	default:
 		return config.Errorf(
-			"платформа %q не поддерживается: нужна Linux (KVM), macOS 14+ arm64 или Windows x64/arm64.",
+			"unsupported platform %q. Use Linux with KVM, macOS 14+ arm64 or Windows x64/arm64.",
 			runtime.GOOS,
 		)
 	}

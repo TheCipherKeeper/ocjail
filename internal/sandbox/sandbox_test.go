@@ -423,7 +423,7 @@ func TestStartSessionRejectsSymlinkSessionsDir(t *testing.T) {
 	if err := os.Symlink(outside, cfg.Sandbox.SessionsDir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := startSession(cfg, "doctor"); err == nil || !strings.Contains(err.Error(), "обычным каталогом") {
+	if _, err := startSession(cfg, "doctor"); err == nil || !strings.Contains(err.Error(), "regular directory") {
 		t.Fatalf("symlinked sessions dir must be rejected, got %v", err)
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {

@@ -12,7 +12,7 @@ import (
 	"ocjail/internal/sandbox"
 )
 
-const initialConfig = `# Укажите URL сервера, сертификат CA и SHA-256 распакованного Linux ELF.
+const initialConfig = `# Set the endpoint URL, CA certificate and SHA-256 of the extracted Linux ELF.
 [security]
 profile = "standard"
 mount_quota = "4G"
@@ -48,18 +48,18 @@ func (r *runner) cmdInit(args []string) int {
 	}
 	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
 	if arch == "" {
-		return r.reportError(config.Errorf("неизвестная архитектура гостя"))
+		return r.reportError(config.Errorf("unknown guest architecture"))
 	}
 	f, err := os.OpenFile(config.ConfigFilename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return r.reportError(config.Errorf("не удалось создать ocjail.toml: %v", err))
+		return r.reportError(config.Errorf("cannot create ocjail.toml: %v", err))
 	}
 	_, err = fmt.Fprintf(f, initialConfig, arch)
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
 	if err == nil {
-		fmt.Fprintln(r.stdout, "Создан ocjail.toml. Настройте endpoint, CA, config_dir и binary_sha256, затем выполните ocjail validate.")
+		fmt.Fprintln(r.stdout, "Created ocjail.toml. Set the endpoint, CA, config_dir and binary_sha256, then run ocjail validate.")
 	}
 	return r.reportError(err)
 }

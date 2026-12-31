@@ -28,7 +28,7 @@ func TryLock(root, name string, shared bool) (*os.File, error) {
 	}
 	if err := lockFile(f, shared); err != nil {
 		f.Close()
-		return nil, fmt.Errorf("не удалось получить блокировку %s (проверьте другие процессы ocjail): %w", path, err)
+		return nil, fmt.Errorf("cannot lock %s. Check for other ocjail processes: %w", path, err)
 	}
 	return f, nil
 }

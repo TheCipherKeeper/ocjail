@@ -46,7 +46,7 @@ func DefaultPlatform() v1.Platform {
 func ParseRef(raw string) (name.Reference, error) {
 	ref, err := name.ParseReference(raw)
 	if err != nil {
-		return nil, fmt.Errorf("некорректная ссылка на образ %q: %w", raw, err)
+		return nil, fmt.Errorf("invalid image reference %q: %w", raw, err)
 	}
 	return ref, nil
 }
@@ -80,24 +80,24 @@ func PullImage(ctx context.Context, rawRef string, opts PullOptions) (name.Refer
 	}
 	desc, err := remote.Get(parsed, remoteOpts...)
 	if err != nil {
-		return nil, nil, fmt.Errorf("не удалось получить образ %s: %w", rawRef, err)
+		return nil, nil, fmt.Errorf("cannot fetch image %s: %w", rawRef, err)
 	}
 	// Descriptor.Image resolves multi-arch indexes to the requested platform.
 	img, err := desc.Image()
 	if err != nil {
-		return nil, nil, fmt.Errorf("не удалось выбрать образ %s для платформы %s: %w", rawRef, platform.String(), err)
+		return nil, nil, fmt.Errorf("cannot select image %s for platform %s: %w", rawRef, platform.String(), err)
 	}
 	// A single-platform manifest ignores WithPlatform; verify the image config
 	// actually matches the guest platform we are going to boot.
 	cf, err := img.ConfigFile()
 	if err != nil {
-		return nil, nil, fmt.Errorf("не удалось прочитать конфиг образа %s: %w", rawRef, err)
+		return nil, nil, fmt.Errorf("cannot read configuration for image %s: %w", rawRef, err)
 	}
 	if cf.OS != "" && cf.OS != platform.OS {
-		return nil, nil, fmt.Errorf("образ %s имеет OS %q, а нужен %q", rawRef, cf.OS, platform.OS)
+		return nil, nil, fmt.Errorf("image %s targets OS %q, expected %q", rawRef, cf.OS, platform.OS)
 	}
 	if cf.Architecture != "" && cf.Architecture != platform.Architecture {
-		return nil, nil, fmt.Errorf("образ %s имеет архитектуру %q, а нужна %q", rawRef, cf.Architecture, platform.Architecture)
+		return nil, nil, fmt.Errorf("image %s targets architecture %q, expected %q", rawRef, cf.Architecture, platform.Architecture)
 	}
 	return parsed, img, nil
 }
@@ -112,11 +112,11 @@ func ArchiveTag(ref name.Reference) (name.Tag, error) {
 	}
 	digest, ok := ref.(name.Digest)
 	if !ok {
-		return name.Tag{}, fmt.Errorf("неподдерживаемая ссылка для docker-archive: %s", ref.String())
+		return name.Tag{}, fmt.Errorf("unsupported Docker archive reference: %s", ref.String())
 	}
 	hexPart := strings.TrimPrefix(digest.DigestStr(), "sha256:")
 	if hexPart == "" {
-		return name.Tag{}, fmt.Errorf("пустой digest в ссылке %s", ref.String())
+		return name.Tag{}, fmt.Errorf("empty digest in reference %s", ref.String())
 	}
 	if len(hexPart) > 12 {
 		hexPart = hexPart[:12]
@@ -161,11 +161,11 @@ func writeDockerArchive(ref name.Reference, img v1.Image, archivePath string, on
 	}
 	dir := filepath.Dir(archivePath)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("не удалось создать каталог для архива образа %s: %w", dir, err)
+		return fmt.Errorf("cannot create image archive directory %s: %w", dir, err)
 	}
 	partFile, err := os.CreateTemp(dir, "."+filepath.Base(archivePath)+".part-*")
 	if err != nil {
-		return fmt.Errorf("не удалось создать временный файл архива образа %s: %w", archivePath, err)
+		return fmt.Errorf("cannot create temporary archive file for image %s: %w", archivePath, err)
 	}
 	part := partFile.Name()
 	_ = partFile.Close()
@@ -198,10 +198,10 @@ func writeDockerArchive(ref name.Reference, img v1.Image, archivePath string, on
 		return err
 	}()
 	if writeErr != nil {
-		return fmt.Errorf("не удалось записать архив образа %s: %w", archivePath, writeErr)
+		return fmt.Errorf("cannot write image archive %s: %w", archivePath, writeErr)
 	}
 	if err := os.Rename(part, archivePath); err != nil {
-		return fmt.Errorf("не удалось переместить архив образа %s: %w", archivePath, err)
+		return fmt.Errorf("cannot move image archive %s: %w", archivePath, err)
 	}
 	return nil
 }
@@ -304,7 +304,7 @@ func wrapLayerReaders(img v1.Image, tracker *layerReadTracker) v1.Image {
 func LoadDockerArchive(archivePath string) (v1.Image, error) {
 	img, err := tarball.ImageFromPath(archivePath, nil)
 	if err != nil {
-		return nil, fmt.Errorf("не удалось прочитать docker-archive %s: %w", archivePath, err)
+		return nil, fmt.Errorf("cannot read Docker archive %s: %w", archivePath, err)
 	}
 	return img, nil
 }
@@ -358,14 +358,14 @@ func AssembleImage(base v1.Image, rootfsTarGz string, env []string, workdir stri
 // is 10 GiB of uncompressed data per layer.
 func AssembleImageLayers(base v1.Image, rootfsTarGzLayers []string, env []string, workdir string) (v1.Image, error) {
 	if len(rootfsTarGzLayers) == 0 {
-		return nil, fmt.Errorf("не передан ни один rootfs-слой")
+		return nil, fmt.Errorf("at least one rootfs layer is required")
 	}
 	now := v1.Time{Time: time.Now().UTC()}
 	img := base
 	for index, rootfsTarGz := range rootfsTarGzLayers {
 		layer, err := tarball.LayerFromFile(rootfsTarGz)
 		if err != nil {
-			return nil, fmt.Errorf("не удалось прочитать rootfs-архив %s: %w", rootfsTarGz, err)
+			return nil, fmt.Errorf("cannot read rootfs archive %s: %w", rootfsTarGz, err)
 		}
 		img, err = mutate.Append(img, mutate.Addendum{
 			Layer: layer,
@@ -376,12 +376,12 @@ func AssembleImageLayers(base v1.Image, rootfsTarGzLayers []string, env []string
 			},
 		})
 		if err != nil {
-			return nil, fmt.Errorf("не удалось добавить rootfs-слой %s: %w", rootfsTarGz, err)
+			return nil, fmt.Errorf("cannot add rootfs layer %s: %w", rootfsTarGz, err)
 		}
 	}
 	cfg, err := img.ConfigFile()
 	if err != nil {
-		return nil, fmt.Errorf("не удалось прочитать конфиг образа: %w", err)
+		return nil, fmt.Errorf("cannot read image configuration: %w", err)
 	}
 	cfg.Config.Env = MergeEnv(cfg.Config.Env, env)
 	if workdir != "" {
@@ -389,7 +389,7 @@ func AssembleImageLayers(base v1.Image, rootfsTarGzLayers []string, env []string
 	}
 	result, err := mutate.ConfigFile(img, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("не удалось обновить конфиг образа: %w", err)
+		return nil, fmt.Errorf("cannot update image configuration: %w", err)
 	}
 	return result, nil
 }

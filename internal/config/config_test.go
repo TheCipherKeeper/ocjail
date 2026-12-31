@@ -229,14 +229,14 @@ func TestUnknownKeyRejected(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			path := writeTempConfig(t, dir, mutate(exampleText(t)))
-			if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "неизвестные ключи") {
+			if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "unknown keys") {
 				t.Fatalf("expected unknown key error, got %v", err)
 			}
 		})
 	}
 }
 
-func TestRemovedAndUnknownKeysRejected(t *testing.T) {
+func TestUnknownKeysRejected(t *testing.T) {
 	cases := map[string]string{
 		"top-version":   "version = 1\n" + exampleText(t),
 		"top-sessions":  "sessions_dir = \"~/sessions\"\n" + exampleText(t),
@@ -250,8 +250,8 @@ func TestRemovedAndUnknownKeysRejected(t *testing.T) {
 	for name, text := range cases {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			if _, err := LoadConfig(writeTempConfig(t, dir, text)); err == nil || !strings.Contains(err.Error(), "неизвестные ключи") {
-				t.Fatalf("removed key %s must be rejected as unknown, got %v", name, err)
+			if _, err := LoadConfig(writeTempConfig(t, dir, text)); err == nil || !strings.Contains(err.Error(), "unknown keys") {
+				t.Fatalf("unsupported key %s must be rejected as unknown, got %v", name, err)
 			}
 		})
 	}
@@ -322,7 +322,7 @@ func TestSessionsDirRequiredAndResolved(t *testing.T) {
 		root := t.TempDir()
 		cfgDir := filepath.Join(root, "project")
 		text := strings.Replace(exampleText(t), `sessions_dir = "~/ocjail-sessions"`, `sessions_dir = "./sessions"`, 1)
-		if _, err := LoadConfig(writeTempConfig(t, cfgDir, text)); err == nil || !strings.Contains(err.Error(), "внутри каталога конфига") {
+		if _, err := LoadConfig(writeTempConfig(t, cfgDir, text)); err == nil || !strings.Contains(err.Error(), "inside the configuration directory") {
 			t.Fatalf("expected inside-project rejection, got %v", err)
 		}
 	})
@@ -449,7 +449,7 @@ func TestSessionsDirCannotContainConfigDirOrMounts(t *testing.T) {
 	configRoot := filepath.Join(root, "config-root")
 	text = withSessions(exampleText(t), filepath.Join(configRoot, "sessions"))
 	text = strings.Replace(text, `config_dir = "~/.config/opencode"`, `config_dir = `+tomlStr(configRoot), 1)
-	if _, err := LoadConfig(writeTempConfig(t, cfgDir, text)); err == nil || !strings.Contains(err.Error(), "внутри [opencode].config_dir") {
+	if _, err := LoadConfig(writeTempConfig(t, cfgDir, text)); err == nil || !strings.Contains(err.Error(), "inside [opencode].config_dir") {
 		t.Fatalf("sessions_dir inside config_dir must be rejected, got %v", err)
 	}
 
@@ -458,7 +458,7 @@ func TestSessionsDirCannotContainConfigDirOrMounts(t *testing.T) {
 	insideMountText := withSessions(exampleText(t), filepath.Join(mountRoot, "sessions"))
 	insideMountText = strings.Replace(insideMountText, `config_dir = "~/.config/opencode"`, `config_dir = `+tomlStr(opencodeOutside), 1)
 	insideMountText += "\n[[mounts]]\nsource = " + tomlStr(mountRoot) + "\ntarget = \"/mnt/data\"\nreadonly = false\n"
-	if _, err := LoadConfig(writeTempConfig(t, cfgDir, insideMountText)); err == nil || !strings.Contains(err.Error(), "внутри источника mounts[0].source") {
+	if _, err := LoadConfig(writeTempConfig(t, cfgDir, insideMountText)); err == nil || !strings.Contains(err.Error(), "inside mounts[0].source") {
 		t.Fatalf("sessions_dir inside mount source must be rejected, got %v", err)
 	}
 }
@@ -487,7 +487,7 @@ func TestBadExtraAllowHostsRejected(t *testing.T) {
 	}
 }
 
-func TestDNSKeyRemovedFromConfig(t *testing.T) {
+func TestRejectExplicitDNSKey(t *testing.T) {
 	dir := t.TempDir()
 	text := strings.Replace(exampleText(t), "\nstrict = true\n", "\nstrict = true\ndns = true\n", 1)
 	_, err := LoadConfig(writeTempConfig(t, dir, text))
@@ -830,7 +830,7 @@ func TestMountNestedTargetsRejected(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			if _, err := LoadConfig(writeTempConfig(t, dir, exampleText(t)+"\n"+blocks)); err == nil || !strings.Contains(err.Error(), "вложен") {
+			if _, err := LoadConfig(writeTempConfig(t, dir, exampleText(t)+"\n"+blocks)); err == nil || !strings.Contains(err.Error(), "nested") {
 				t.Fatalf("expected nested-target rejection, got %v", err)
 			}
 		})
@@ -862,11 +862,11 @@ func TestControlCharsRejected(t *testing.T) {
 
 func TestMountFieldsValidation(t *testing.T) {
 	for name, block := range map[string]string{
-		"missing-source": "[[mounts]]\ntarget = \"/mnt/x\"\n",
-		"empty-source":   "[[mounts]]\nsource = \"  \"\ntarget = \"/mnt/x\"\n",
-		"bad-readonly":   "[[mounts]]\nsource = \".\"\ntarget = \"/mnt/x\"\nreadonly = \"yes\"\n",
-		"quota-removed":  "[[mounts]]\nsource = \".\"\ntarget = \"/mnt/x\"\nreadonly = false\nquota = \"1G\"\n",
-		"unknown-key":    "[[mounts]]\nsource = \".\"\ntarget = \"/mnt/x\"\nextra = 1\n",
+		"missing-source":    "[[mounts]]\ntarget = \"/mnt/x\"\n",
+		"empty-source":      "[[mounts]]\nsource = \"  \"\ntarget = \"/mnt/x\"\n",
+		"bad-readonly":      "[[mounts]]\nsource = \".\"\ntarget = \"/mnt/x\"\nreadonly = \"yes\"\n",
+		"unsupported-quota": "[[mounts]]\nsource = \".\"\ntarget = \"/mnt/x\"\nreadonly = false\nquota = \"1G\"\n",
+		"unknown-key":       "[[mounts]]\nsource = \".\"\ntarget = \"/mnt/x\"\nextra = 1\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -944,7 +944,7 @@ func TestOversizedConfigRejected(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Repeat("#", maxConfigFileBytes+1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "слишком большой") {
+	if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "too large") {
 		t.Fatalf("expected oversized config error, got %v", err)
 	}
 }
@@ -990,26 +990,26 @@ upstream_timeout = 600
 
 func TestProxyConfigInvalid(t *testing.T) {
 	blocks := map[string]string{
-		"enabled-removed": "[proxy]\nenabled = true\n",
-		"allow-empty":     "[proxy]\nallow_paths = []\n",
-		"allow-not-list":  "[proxy]\nallow_paths = \"/models\"\n",
-		"allow-relative":  "[proxy]\nallow_paths = [\"models\"]\n",
-		"allow-root":      "[proxy]\nallow_paths = [\"/\"]\n",
-		"allow-traversal": "[proxy]\nallow_paths = [\"/models/../admin\"]\n",
-		"allow-wildcard":  "[proxy]\nallow_paths = [\"/models/*\"]\n",
-		"allow-query":     "[proxy]\nallow_paths = [\"/models?x=1\"]\n",
-		"allow-unclean":   "[proxy]\nallow_paths = [\"/a//b\"]\n",
-		"body-small":      "[proxy]\nmax_body_bytes = 10\n",
-		"body-string":     "[proxy]\nmax_body_bytes = \"8M\"\n",
-		"rpm-zero":        "[proxy]\nmax_requests_per_minute = 0\n",
-		"rpm-huge":        "[proxy]\nmax_requests_per_minute = 100001\n",
-		"total-negative":  "[proxy]\nmax_requests_total = -1\n",
-		"total-huge":      "[proxy]\nmax_requests_total = 10000001\n",
-		"concurrent-zero": "[proxy]\nmax_concurrent_requests = 0\n",
-		"concurrent-huge": "[proxy]\nmax_concurrent_requests = 1001\n",
-		"timeout-zero":    "[proxy]\nupstream_timeout = 0\n",
-		"timeout-huge":    "[proxy]\nupstream_timeout = 86401\n",
-		"unknown-key":     "[proxy]\nwat = 1\n",
+		"unsupported-enabled": "[proxy]\nenabled = true\n",
+		"allow-empty":         "[proxy]\nallow_paths = []\n",
+		"allow-not-list":      "[proxy]\nallow_paths = \"/models\"\n",
+		"allow-relative":      "[proxy]\nallow_paths = [\"models\"]\n",
+		"allow-root":          "[proxy]\nallow_paths = [\"/\"]\n",
+		"allow-traversal":     "[proxy]\nallow_paths = [\"/models/../admin\"]\n",
+		"allow-wildcard":      "[proxy]\nallow_paths = [\"/models/*\"]\n",
+		"allow-query":         "[proxy]\nallow_paths = [\"/models?x=1\"]\n",
+		"allow-unclean":       "[proxy]\nallow_paths = [\"/a//b\"]\n",
+		"body-small":          "[proxy]\nmax_body_bytes = 10\n",
+		"body-string":         "[proxy]\nmax_body_bytes = \"8M\"\n",
+		"rpm-zero":            "[proxy]\nmax_requests_per_minute = 0\n",
+		"rpm-huge":            "[proxy]\nmax_requests_per_minute = 100001\n",
+		"total-negative":      "[proxy]\nmax_requests_total = -1\n",
+		"total-huge":          "[proxy]\nmax_requests_total = 10000001\n",
+		"concurrent-zero":     "[proxy]\nmax_concurrent_requests = 0\n",
+		"concurrent-huge":     "[proxy]\nmax_concurrent_requests = 1001\n",
+		"timeout-zero":        "[proxy]\nupstream_timeout = 0\n",
+		"timeout-huge":        "[proxy]\nupstream_timeout = 86401\n",
+		"unknown-key":         "[proxy]\nwat = 1\n",
 	}
 	for name, block := range blocks {
 		t.Run(name, func(t *testing.T) {
@@ -1197,7 +1197,7 @@ func TestValidateHostPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ValidateHostPaths(cfg); err == nil || !strings.Contains(err.Error(), "не найден") {
+	if err := ValidateHostPaths(cfg); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("expected missing mount source error, got %v", err)
 	}
 }

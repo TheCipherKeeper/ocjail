@@ -24,13 +24,16 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
           cache: true
+      - name: Check release policy
+        if: matrix.target == 'linux-amd64'
+        run: bash scripts/release_test.sh
       - name: Verify modules
         run: |
           go mod download
@@ -62,15 +65,16 @@ jobs:
       - name: Inventory host Go dependencies
         shell: pwsh
         run: ./scripts/sbom.ps1 -Binary dist/ocjail-${{ matrix.target }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ocjail-${{ matrix.target }}
           path: dist/ocjail-*
           if-no-files-found: error
           retention-days: 14
 
-  draft:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+  release:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    concurrency: publish-release
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -78,26 +82,20 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ocjail-*
           merge-multiple: true
           path: release
       - name: Attest public release artifacts
         if: github.event.repository.private == false
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release/ocjail-*
-      - name: Create a draft for manual approval
+      - name: Publish a new prerelease from main or a matching version tag
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          test "$TAG" = "v$(cat VERSION)"
-          cd release
-          sha256sum ocjail-* > SHA256SUMS
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "ocjail $TAG" --generate-notes ./*
+        run: bash scripts/release.sh release

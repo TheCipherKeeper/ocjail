@@ -20,7 +20,7 @@ func ToJSON(data []byte) ([]byte, error) {
 	cleaned := stripTrailingCommas(withoutComments)
 	var probe any
 	if err := json.Unmarshal(cleaned, &probe); err != nil {
-		return nil, fmt.Errorf("некорректный JSONC: %w", err)
+		return nil, fmt.Errorf("invalid JSONC: %w", err)
 	}
 	return cleaned, nil
 }
@@ -71,7 +71,7 @@ func stripComments(data []byte) ([]byte, error) {
 					}
 				}
 				if !closed {
-					return nil, errors.New("некорректный JSONC: незакрытый блочный комментарий")
+					return nil, errors.New("invalid JSONC: unterminated block comment")
 				}
 				continue
 			}

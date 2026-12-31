@@ -50,13 +50,13 @@ func resolveExistingPrefix(p string) string {
 func FindConfig() (string, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return "", Errorf("не удалось определить текущий каталог: %v", err)
+		return "", Errorf("cannot resolve working directory: %v", err)
 	}
 	p := filepath.Join(cwd, ConfigFilename)
 	info, err := os.Stat(p)
 	if err != nil || info.IsDir() {
 		return "", Errorf(
-			"в текущем каталоге нет %s (%s). Положи %s рядом с проектом, из которого запускаешь ocjail.",
+			"%s not found in the working directory (%s). Place %s in the project directory where you run ocjail.",
 			ConfigFilename, p, ConfigFilename,
 		)
 	}
@@ -74,15 +74,15 @@ func FindConfig() (string, error) {
 func ValidateHostPaths(cfg *Config) error {
 	info, err := os.Stat(cfg.OpenCode.ConfigDir)
 	if err != nil || !info.IsDir() {
-		return Errorf("[opencode].config_dir: каталог не найден: %s", cfg.OpenCode.ConfigDir)
+		return Errorf("[opencode].config_dir: directory not found: %s", cfg.OpenCode.ConfigDir)
 	}
 	for index, mount := range cfg.Mounts {
 		info, err := os.Stat(mount.Source)
 		if err != nil {
-			return Errorf("mounts[%d].source не найден: %s", index, mount.Source)
+			return Errorf("mounts[%d].source not found: %s", index, mount.Source)
 		}
 		if !info.IsDir() {
-			return Errorf("mounts[%d].source должен быть каталогом: %s", index, mount.Source)
+			return Errorf("mounts[%d].source must be a directory: %s", index, mount.Source)
 		}
 	}
 	return nil

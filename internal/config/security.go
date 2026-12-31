@@ -1,6 +1,6 @@
 package config
 
-// Unversioned configurations retain their previous direct/proxy selection.
+// SecurityConfig controls guest access to the host and model endpoint.
 type SecurityConfig struct {
 	Profile       string
 	WorkspaceCopy bool
@@ -15,15 +15,11 @@ func parseSecurity(data map[string]any) (SecurityConfig, error) {
 	if err := checkKeys(raw, []string{"profile", "mount_quota", "workspace_copy"}, "[security]"); err != nil {
 		return SecurityConfig{}, err
 	}
-	fallback := "custom"
-	if _, exists := data["security"]; exists {
-		fallback = "standard"
-	}
-	profile, _ := defaultValue(raw, "profile", fallback).(string)
+	profile, _ := defaultValue(raw, "profile", "standard").(string)
 	switch profile {
 	case "strict", "standard", "custom":
 	default:
-		return SecurityConfig{}, Errorf("[security].profile: strict, standard или custom")
+		return SecurityConfig{}, Errorf("[security].profile must be strict, standard or custom")
 	}
 	quota, err := ParseSizeMiB(defaultValue(raw, "mount_quota", "4G"), "[security].mount_quota")
 	if err != nil {
@@ -31,7 +27,7 @@ func parseSecurity(data map[string]any) (SecurityConfig, error) {
 	}
 	copyWorkspace, ok := defaultValue(raw, "workspace_copy", false).(bool)
 	if !ok {
-		return SecurityConfig{}, Errorf("[security].workspace_copy должен быть true или false")
+		return SecurityConfig{}, Errorf("[security].workspace_copy must be true or false")
 	}
 	return SecurityConfig{Profile: profile, MountQuotaMiB: uint32(quota), WorkspaceCopy: copyWorkspace}, nil
 }
@@ -41,51 +37,51 @@ func (c *Config) validateSecurity() error {
 		found := false
 		for _, m := range c.Mounts {
 			if !m.Readonly {
-				return Errorf("workspace_copy несовместим с записью в исходные mounts")
+				return Errorf("workspace_copy requires read-only source mounts")
 			}
 			if m.Target == GuestProjectDir {
 				found = true
 			}
 			cache := resolveExistingPrefix(CacheDir())
 			if within(m.Source, cache) || within(cache, m.Source) {
-				return Errorf("workspace_copy требует отдельного кэша вне mounts")
+				return Errorf("workspace_copy requires a separate cache outside all mounts")
 			}
 		}
 		if !found {
-			return Errorf("workspace_copy требует readonly mount /workspace")
+			return Errorf("workspace_copy requires a read-only /workspace mount")
 		}
 	}
 	for _, m := range c.Mounts {
 		cache := resolveExistingPrefix(CacheDir())
 		if !m.Readonly && (within(m.Source, cache) || within(cache, m.Source)) {
-			return Errorf("записываемый mount пересекается с кэшем ocjail")
+			return Errorf("writable mount overlaps the ocjail cache")
 		}
 	}
 	if c.Security.Profile == "custom" {
 		return nil
 	}
 	if !c.Endpoint.NeedsCA() || !c.Network.Strict {
-		return Errorf("[security] требуется HTTPS с проверкой сертификата и network.strict = true")
+		return Errorf("[security] verified HTTPS and network.strict = true are required")
 	}
 	if c.OpenCode.BinarySHA256 == "" {
-		return Errorf("[security] укажите [opencode].binary_sha256 для гостевого ELF")
+		return Errorf("[security] set [opencode].binary_sha256 to the guest ELF digest")
 	}
 	if c.Limits.MaxDurationSec == 0 || c.Limits.MaxTCPConnections == 0 ||
 		c.Limits.MaxOutputBytes == 0 || c.Proxy.MaxRequestsTotal == 0 {
-		return Errorf("[security] задайте ненулевые лимиты времени, TCP, вывода и числа запросов")
+		return Errorf("[security] set nonzero duration, TCP connection, output and request limits")
 	}
 	for _, m := range c.Mounts {
 		for _, private := range []string{c.OpenCode.ConfigDir, resolveExistingPrefix(CacheDir())} {
 			if within(m.Source, private) || within(private, m.Source) {
-				return Errorf("[security] mount пересекается с каталогом OpenCode или кэшем")
+				return Errorf("[security] mount overlaps the OpenCode configuration directory or cache")
 			}
 		}
 		if c.Security.Profile == "strict" && !m.Readonly {
-			return Errorf("[security] strict разрешает только readonly mounts")
+			return Errorf("[security] strict allows only read-only source mounts")
 		}
 	}
 	if c.Security.Profile == "strict" && len(c.Network.ExtraAllow) != 0 {
-		return Errorf("[security] strict запрещает network.extra_allow")
+		return Errorf("[security] strict does not allow network.extra_allow")
 	}
 	return nil
 }

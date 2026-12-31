@@ -1,27 +1,37 @@
 # ocjail
 
-Запуск OpenCode в одноразовой Linux microVM с явными разрешениями на сеть и файлы. Для сборки используется отдельная виртуальная машина. Docker на хосте не требуется.
+Run OpenCode in a fresh Linux microVM with explicit host mounts and network rules. A separate builder VM installs packages and prepares the image. The host needs neither Docker nor Podman.
 
-**1.0.0-alpha.1** — предварительная версия. Требуются нативные испытания. См. [критерии выпуска](RELEASE.md), [архитектуру](ARCHITECTURE.md) и [ограничения безопасности](SECURITY.md).
+**Prerelease.** Download a [release](https://github.com/TheCipherKeeper/ocjail/releases) or check the [CI results](https://github.com/TheCipherKeeper/ocjail/actions/workflows/ci.yml). See [security](SECURITY.md), [architecture](ARCHITECTURE.md) and [release criteria](RELEASE.md) before deployment.
 
-## Сборка
+## Install
 
-Установите Go с поддержкой модуля из `go.mod` и компилятор C для cgo. Запускайте скрипт сборки первым. Он создаёт два статических Linux helper из исходников до компиляции хоста. Первой сборке нужен доступ к Go modules.
+Choose the binary for your **host**. Verify its SHA-256 against the release's `SHA256SUMS`. Rename it to `ocjail` or `ocjail.exe` and place it on PATH. On Unix, run `chmod +x ocjail`.
 
-| Цель | Гипервизор | Команда из корня |
+| Host | Release asset | Requirements |
 |---|---|---|
-| Windows x64 | Windows Hypervisor Platform | `./scripts/build.ps1` в PowerShell 7 с MinGW-w64 в PATH |
-| Linux amd64, arm64 | KVM и доступ к /dev/kvm | `bash scripts/build.sh` |
-| macOS Apple Silicon | Hypervisor.framework | `bash scripts/build.sh` с Command Line Tools |
+| Windows x64 | ocjail-windows-amd64.exe | Hardware virtualization and Windows Hypervisor Platform |
+| Linux x64 | ocjail-linux-amd64 | glibc, KVM and access to /dev/kvm |
+| Linux ARM64 | ocjail-linux-arm64 | glibc, KVM and access to /dev/kvm |
+| macOS on Apple Silicon | ocjail-darwin-arm64 | macOS 14 or later and Hypervisor.framework |
 
-Программа появляется в `dist/`. Добавьте её в PATH под именем `ocjail` или вызывайте по полному пути. Скрипты проверки — `./scripts/check.ps1 -Race` или `OCJAIL_RACE=1 bash scripts/check.sh`. Для запуска macOS может понадобиться подпись с правами виртуализации. Поддержка каждой платформы требует проверки на целевом оборудовании.
+The binaries are unsigned. macOS may require signing and virtualization entitlements. CI checks compilation and tests on each platform. Full VM operation requires separate [native acceptance tests](RELEASE.md).
 
-## Первый проект
+## First run
 
-1. В рабочем каталоге выполните `ocjail doctor --host`, затем `ocjail init`. Существующий TOML сохранится.
-2. Задайте в `ocjail.toml` адрес API с портом, PEM доверенного CA и путь к каталогу конфигурации OpenCode. В `opencode.json(c)` должен быть провайдер с совпадающим baseURL и ключом. Поддерживаются `providers.<id>.settings` и `provider.<id>.options`. Ключ можно указать через `{env:NAME}` или `{file:secrets/key}`.
-3. Проверьте адрес загрузки OpenCode для архитектуры **Linux-гостя**. Рекомендуется URL конкретного релиза. Укажите проверенный SHA-256 распакованного ELF в `binary_sha256`. Локальный путь к Linux ELF тоже подходит. В шаблоне стоят значения для замены.
-4. Проверьте TOML, каталоги, разрешения и источник программ. Запустите следующие команды.
+Run these commands from the directory that will contain your project configuration.
+
+```sh
+ocjail doctor --host
+ocjail init
+```
+
+Edit the generated `ocjail.toml`. The template contains placeholders.
+
+1. Set `[endpoint].url` to the model API URL with an explicit port. Point `ca_cert` at a trusted PEM CA bundle.
+2. Set `[opencode].config_dir` to the directory containing either `opencode.json` or `opencode.jsonc`. The provider's `baseURL` must match the endpoint. The proxy reads `providers.<id>.settings` and `provider.<id>.options`. A key can use `{env:NAME}` or `{file:secrets/key}`.
+3. Choose a Linux OpenCode binary for the **guest**. Use an HTTPS URL for a specific version or a local path to a Linux ELF file. Set `binary_sha256` to the verified hash of the extracted ELF file, even when downloading a ZIP or tarball.
+4. Review the endpoint, dependencies and mounts before granting trust.
 
 ```sh
 ocjail validate
@@ -29,24 +39,26 @@ ocjail plan
 ocjail trust
 ocjail apply
 ocjail doctor
-ocjail run "Опиши доступное окружение"
+ocjail run "Describe the available tools"
 ```
 
-`trust` подтверждает текущие байты TOML, разрешённые пути и CA в локальном кэше. После их изменения проверьте настройки снова и повторите `trust` и `apply`. Содержимое скриптов и плагинов OpenCode остаётся доверенным вводом. Не запускайте эти команды для непроверенных проектов автоматически.
+Run `ocjail` without arguments for the interactive terminal. Use `ocjail -- ARG...` to forward arguments that would otherwise match an ocjail command.
 
-Первый `apply` может загрузить runtime, Ubuntu, системные пакеты и инструменты. Резервируйте минимум 2 CPU, 2 ГиБ оперативной памяти для builder и десятки ГиБ свободного диска для крупных образов. Фактический расход зависит от набора пакетов, preload и сохранённых сборок.
+The first build downloads the microsandbox runtime, base image, packages and tools. The builder uses at least two CPUs, 2 GiB RAM and a 20 GiB virtual root disk. Large builds, retained images and workspace copies can consume tens of GiB of host storage.
 
-## Профили и рабочие файлы
+## Profiles
 
-Новый шаблон использует `standard` и отключает Docker. Большой [пример TOML](ocjail.example.toml) демонстрирует совместимый режим 0.17.4 с прямым доступом. Для него замените тестовый CA, URL и пути. Старые конфигурации без `[security]` сохраняют режим `custom`.
-
-| Профиль | Условия |
+| Profile | Behavior |
 |---|---|
-| standard | Прокси, HTTPS с CA, строгая сеть, SHA-256 OpenCode, ненулевые лимиты времени, TCP, вывода и числа запросов |
-| strict | Условия standard, без extra_allow и записываемых исходных mounts |
-| custom | Прокси включается непустой секцией `[proxy]`. При прямом подключении ключи из config_dir могут попасть в VM |
+| `standard` (default) | Host auth proxy, verified HTTPS, strict networking, pinned OpenCode SHA-256 and nonzero duration, TCP connection, output and request limits |
+| `strict` | All standard checks, no extra network destinations and no writable source mounts |
+| `custom` | Direct access unless a proxy setting is present. Direct access exposes the OpenCode configuration and its keys to the guest |
 
-По умолчанию `/workspace` пуст. Для работы с копией объедините следующие параметры с существующими секциями. Не дублируйте `[security]`.
+The [full custom example](ocjail.example.toml) demonstrates package and preload options. Its endpoint and CA are examples. Start with `ocjail init` for the standard profile.
+
+## Working with source files
+
+The guest starts with an empty `/workspace`. Add the following settings to the corresponding sections in your TOML to give each OpenCode session a writable copy of a read-only source directory.
 
 ```toml
 [security]
@@ -60,32 +72,45 @@ target = "/workspace"
 readonly = true
 ```
 
-Для каждой сессии OpenCode создаётся отдельная записываемая копия. В неё попадают все обычные файлы, включая скрытые и игнорируемые Git. Каталоги и файлы с именем `.git` пропускаются, симлинки и специальные файлы отклоняются. Не включайте секреты в исходное дерево. `ocjail diff ID` выводит путь копии и список добавленных, изменённых и удалённых файлов по SHA-256. Изменения прав и пустых каталогов не отслеживаются. Выбор и перенос правок выполняет пользователь. Копии сохраняются в кэше до ручного удаления.
+The copy includes hidden files and files ignored by Git. It skips entries named `.git` and rejects symlinks and special files. Keep secrets outside the source tree.
 
-Без `workspace_copy` явный `readonly = false` разрешает прямую запись на хост. Квота каждого записываемого mount по умолчанию 4 ГиБ. Для Docker используйте `[docker].enabled = true`, включите `docker.io` в apt-пакеты и задайте желаемый `preload`. При отключении Docker оставьте `preload = []` или опустите его.
+After a session ends, run `ocjail sessions` and then `ocjail diff ID`. The report lists added, modified and deleted files by content hash. It excludes permission changes and empty directories. Review the saved copy and transfer selected changes yourself. Copies stay in the cache until you remove them.
 
-## Эксплуатация
+Without copy mode, setting `readonly = false` writes directly to the host. Each writable mount defaults to a 4 GiB write quota.
 
-| Команда | Действие |
+## Images and recovery
+
+- `ocjail apply` builds or reuses an image. Use `--rebuild` to rebuild from cache or `--refresh-images` to download Docker preloads again.
+- `ocjail update` refreshes the base image, Docker preloads and OpenCode URL. Select components with `--base`, `--images` and `--opencode`.
+- `ocjail apply --write-lock` saves a complete image archive and an `ocjail.lock` file. To move the build, transfer the trusted lock file next to the target TOML and place the archive at `locked/<archive_sha256>.tar` in the target cache. Run `ocjail apply --locked`. The guest architecture and image specification, including the embedded helper, must match.
+- `ocjail rollback` switches to the previous image. If the TOML changed, restore the previous configuration and review it before running `trust` again.
+- `ocjail uninstall` removes the project's current and previous images and applied metadata. It preserves the TOML, history, workspace copies and cached archives.
+
+Docker is off in the starter template. To use it, set `[docker].enabled = true`, include `docker.io` in `[image].apt_packages` and optionally set `[docker].preload`. Leave the list empty when Docker is disabled.
+
+## Operations
+
+| Command | Purpose |
 |---|---|
-| `doctor --host` | Проверка гипервизора без TOML, установки runtime и VM |
-| `validate`, `plan`, `apply --dry-run` | Локальные проверки. Доступность registry и наличие образа в runtime не проверяются |
-| `status` | Состояние по локальным метаданным. Для status, plan, validate и doctor --host есть `--json` |
-| `apply --rebuild` | Новая сборка с использованием кэша |
-| `update` | Обновление базового образа, preload и OpenCode по URL. Для выбора укажите `--base`, `--images` или `--opencode` |
-| `apply --write-lock` | Пересборка с сохранением полного архива и файла ocjail.lock |
-| `apply --locked` | Проверка и импорт сохранённого архива без повторной сборки |
-| `rollback` | Переключение на предыдущий образ. При изменении конфигурации восстановите её прежнюю версию и повторите trust |
-| `sessions`, `logs ID` | Записи сессий текущего проекта в JSON Lines и аудит прокси |
-| `stop ID` | Запрос отмены активному процессу. Завершение проверяйте по sessions |
-| `repair` | Пометка незакрытых записей как прерванных при отсутствии активных запусков проекта. Не удаляет виртуальные машины |
-| `cache list --json` | Размеры хранилищ по логическому объёму файлов |
-| `cache prune --dry-run` | Число оставшихся временных сборок. Уберите флаг для удаления помеченных временных каталогов |
-| `uninstall` | Удаление текущего и предыдущего образов проекта и записи применения. История, копии, архивы и TOML сохраняются |
-| `-- ARG...` | Передача аргументов напрямую OpenCode при совпадении имени команды |
+| `doctor --host` | Check host virtualization without a config or a running guest |
+| `validate`, `plan`, `apply --dry-run` | Inspect configuration and local dependencies without starting a VM |
+| `status` | Read local applied state and trust status |
+| `sessions`, `logs ID` | Show session metadata or the proxy audit log as JSON Lines |
+| `stop ID` | Request cancellation. Confirm completion with `sessions` |
+| `repair` | Mark interrupted records when no active command holds the project lock. This does not remove orphaned VMs |
+| `cache list --json` | Report logical cache sizes |
+| `cache prune --dry-run` | Preview abandoned build directories. Omit the flag to remove marked directories |
 
-Кэш задаётся переменной `OCJAIL_CACHE_DIR`. По умолчанию используется подкаталог `ocjail` системного пользовательского кэша. Для переноса зафиксированного окружения нужны доверенный `ocjail.lock` рядом с TOML и `locked/<archive_sha256>.tar` в кэше получателя. Общими должны быть архитектура гостя и спецификация сборки, включая встроенный helper. Для другой архитектуры создайте отдельный комплект. Первый запуск может потребовать загрузки runtime. Обычная пересборка использует актуальные upstream-зависимости.
+Use `--json` with `doctor --host`, `validate`, `plan`, `status` or cache commands. Local checks do not inspect the runtime image store. Set `OCJAIL_CACHE_DIR` to override the default user cache directory.
 
-## Обновление с 0.17.4
+## Build from source
 
-Сохраните прежний TOML и историю. Выполните проверку, `trust` и новый `apply`. Старые `applied.json` и общий тег `ocjail:local` не используются и не удаляются. Старый бинарник не поддерживает новую схему. Не запускайте версии параллельно на одном кэше. Справка предыдущей версии сохранена в [архиве](docs/archive/0.17.4/README.md).
+Install Go and a C compiler for cgo. Run the build script before standalone Go tests so that both guest helpers exist for embedding.
+
+| Host | Build | Checks |
+|---|---|---|
+| Windows with PowerShell 7 and MinGW-w64 on PATH | `./scripts/build.ps1` | `./scripts/check.ps1 -Race` |
+| Linux with GCC or Clang | `bash scripts/build.sh` | `OCJAIL_RACE=1 bash scripts/check.sh` |
+| macOS with Command Line Tools | `bash scripts/build.sh` | `OCJAIL_RACE=1 bash scripts/check.sh` |
+
+Build outputs go to `dist/`. The initial build needs access to Go modules.

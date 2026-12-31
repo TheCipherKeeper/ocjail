@@ -1,17 +1,19 @@
-# ocjail declarative config (same schema for the Go version, ocjail-go).
+# Full ocjail configuration for a custom direct connection.
 # Must be placed as ./ocjail.toml in the current working directory:
+#   ocjail validate
+#   ocjail trust
 #   ocjail apply
 #   ocjail doctor
 #   ocjail
 #
 # Relative paths are resolved from the directory containing this file (= cwd).
-# Nothing is hardcoded in code: packages, OpenCode config dir, mounts and network
-# policy are all declared here. The project cwd is NOT mounted automatically.
+# The current project directory is not mounted automatically.
 # Host directories are shared only via explicit [[mounts]] (read-only by default).
 
-# Legacy example with direct access. For a new project use ocjail init.
-# [security]
-# profile = "standard"     # also requires verified HTTPS and binary_sha256
+# Use ocjail init for the standard profile with a host-side proxy.
+# This example deliberately gives the guest access to the OpenCode configuration.
+[security]
+profile = "custom"
 # workspace_copy = true    # requires readonly mount at /workspace
 # mount_quota = "4G"       # per writable mount, including the isolated copy
 
@@ -207,8 +209,8 @@ strict = true
 
 [proxy]
 # Host-side auth proxy:
-#   - proxy is DISABLED when this section is absent or empty;
-#   - proxy is ENABLED automatically as soon as any setting below is uncommented;
+#   - standard and strict always use the proxy.
+#   - custom uses the proxy only when at least one option is set.
 #   - there is no separate enabled flag.
 #   - real provider API keys stay on the host and never enter the microVM;
 #   - the microVM receives only OCJAIL_PROXY_URL and per-provider session tokens;
@@ -216,7 +218,7 @@ strict = true
 #   - VM egress is limited to DNS + host.microsandbox.internal:<session port>,
 #     direct access to endpoint.url:port is removed;
 #   - audit metadata (no bodies/tokens/keys) is written to sessions_dir/<session-id>/proxy.jsonl.
-# Requires providers.<id>.settings.baseURL == endpoint.url (or legacy
+# Requires providers.<id>.settings.baseURL == endpoint.url (or
 # provider.<id>.options.baseURL) in config_dir/opencode.json(c), with apiKey as
 # {file:...}, {env:...} or literal. secrets/, service.json and opencode.json.*
 # backups are not copied into the guest config. Config file limit: 4 MiB;

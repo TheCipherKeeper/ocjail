@@ -42,16 +42,24 @@ func TestIndependentGenerations(t *testing.T) {
 }
 
 func TestSecurityAndOptionalDocker(t *testing.T) {
-	text := exampleWithoutSection(t, "docker")
+	text := strings.Replace(exampleWithoutSection(t, "docker"), `profile = "custom"`, `profile = "standard"`, 1)
 	text = strings.Replace(text, "[opencode]", "[opencode]\nbinary_sha256 = \""+strings.Repeat("a", 64)+"\"", 1)
 	text = strings.ReplaceAll(text, `"docker.io",`, "")
-	text += "\n[docker]\nenabled = false\n[security]\nprofile = \"standard\"\n"
+	text += "\n[docker]\nenabled = false\n"
 	load := func(s string) (*Config, error) {
 		return LoadConfig(writeTempConfig(t, t.TempDir(), s))
 	}
 	cfg, err := load(text)
 	if err != nil {
 		t.Fatal(err)
+	}
+	withoutSecurity := strings.Replace(text, "[security]\nprofile = \"standard\"\n", "", 1)
+	if strings.Contains(withoutSecurity, "[security]") {
+		t.Fatal("test setup failed to remove [security]")
+	}
+	implicit, err := load(withoutSecurity)
+	if err != nil || implicit.Security.Profile != "standard" || !implicit.Proxy.Enabled {
+		t.Fatalf("missing [security] must select standard with a proxy: %v", err)
 	}
 	if !cfg.Proxy.Enabled || !cfg.Docker.Disabled || cfg.Security.MountQuotaMiB != 4096 {
 		t.Fatal("profile defaults not applied")

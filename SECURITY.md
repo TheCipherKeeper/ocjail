@@ -1,14 +1,18 @@
-# Модель доверия
+# Security boundaries
 
-Используйте отдельный профиль ОС для чувствительных рабочих сред. Доверенными считаются хост, локальная файловая система, кэш, гипервизор, SDK, runtime, конфигурация OpenCode и источники компонентов сборки. Проект ориентирован на одного владельца. Изоляция между враждебными пользователями общего хоста не проверена.
+ocjail assumes one owner per host account. It trusts the host, local filesystem, cache, hypervisor, SDK, runtime, OpenCode configuration and build sources. Isolation between hostile users of one account has not been tested.
 
-- Просмотрите TOML перед `trust`, особенно адрес модели, CA, каталог конфигурации, зависимости и все mounts. Команда фиксирует локальное решение пользователя. Она не проверяет происхождение файлов.
-- Для `--locked` отдельно проверьте происхождение ocjail.lock и архива. SHA-256 подтверждает соответствие этому манифесту. Сам манифест не подписан и не входит в подтверждение TOML.
-- Предпочитайте профиль strict или standard и тестовые ключи с ограниченным бюджетом. Прокси не предотвращает отправку доступных агенту данных на разрешённый endpoint.
-- При прямом режиме в гостя попадает содержимое каталога OpenCode. Прямые записываемые mounts меняют хост. Эфемерная VM не откатывает эти изменения.
-- Рабочие копии могут содержать реальные исходники и скрытые файлы. Не указывайте как источник домашний каталог, хранилища ключей, общий кэш или приватные данные. После ревью удаляйте ненужные копии вручную.
-- Состояние, каталоги кэша и сессий размещайте на локальном диске с правами только для текущего пользователя. На Windows проверьте ACL родительских каталогов.
-- Не публикуйте рабочие TOML, логи, дампы и диагностические архивы без проверки. URL и сообщения об ошибках могут содержать конфиденциальные сведения.
-- Предупреждение doctor об отсутствии подтверждения означает неопределённый результат. Перед внедрением проверьте политику на контролируемом стенде.
+## Before running a project
 
-О проблемах безопасности сообщайте владельцу репозитория приватно. Укажите ОС, архитектуру, версию ocjail и обезличенное описание наблюдаемого поведения.
+- Review the TOML, endpoint, CA, provider configuration, mounts and build dependencies before running `ocjail trust`. Trust records your decision for the current configuration. It does not verify the provenance of downloaded components or plugins.
+- Verify the origin of both the lock file and the archive before using `--locked`. SHA-256 checks the archive against the manifest. The manifest itself is unsigned and outside the TOML trust record.
+- Use standard or strict with scoped provider keys and spending limits. The proxy protects credentials but the agent can still send accessible data to an allowed endpoint.
+- Direct mode shares the OpenCode configuration directory with the guest. Writable mounts persist changes on the host after the VM exits.
+- Workspace copies can include ignored files, secrets and private code. Choose a narrow source directory. Remove retained copies after reviewing them.
+- Keep session data and caches on a local disk with permissions restricted to your account. Check the parent directory ACLs on Windows.
+- Review logs and diagnostics before sharing them. URLs, filenames and upstream errors can reveal private information.
+- A warning about an unconfirmed policy check is inconclusive. Test the network policy with controlled endpoints on the actual deployment hardware.
+
+## Reporting
+
+Contact the repository owner privately. Include the host OS, architecture, ocjail version and a sanitized description of the behavior. Do not send credentials, private keys or unredacted configurations.

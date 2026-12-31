@@ -45,7 +45,7 @@ func RenderBuildScript(cfg *config.Config) (string, error) {
 	rendered = strings.ReplaceAll(rendered, "{{PNPM_RUN}}", pnpmRun)
 	rendered = strings.ReplaceAll(rendered, "{{BUILD_DIR}}", config.GuestBuilderMountDir)
 	if strings.Contains(rendered, "{{") || strings.Contains(rendered, "}}") {
-		return "", fmt.Errorf("во встроенном шаблоне builder.sh остались необработанные placeholder'ы")
+		return "", fmt.Errorf("unresolved placeholders in embedded builder.sh")
 	}
 	if !strings.HasSuffix(rendered, "\n") {
 		rendered += "\n"

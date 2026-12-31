@@ -17,46 +17,39 @@ import (
 	"ocjail/internal/sandbox"
 )
 
-// Version is the ocjail-go release version (overridable with -ldflags "-X main.Version=...").
-var Version = "1.0.0-alpha.1"
+// Version is the ocjail release version (overridable with -ldflags "-X main.Version=...").
+var Version = "1.0.0-alpha.2"
 
 func helpText(version string) string {
-	return fmt.Sprintf(`ocjail %s (Go) — OpenCode в microVM (microsandbox), декларативно через ./%s
+	return fmt.Sprintf(`ocjail %s — Run OpenCode in an ephemeral microVM using ./%s
 
-Запуск OpenCode (аргументы передаются в opencode):
-  ocjail                      TUI в микроVM
-  ocjail run "..."            opencode run "..."
-  ocjail models               opencode models
+  ocjail                         Start the interactive terminal
+  ocjail run "..."               Run a prompt
+  ocjail models                  List available models
+  ocjail -- ARG...               Pass arguments directly to OpenCode
 
-Управление конфигурацией:
-  ocjail init                 новый шаблон без перезаписи
-  ocjail trust                подтвердить проверенный конфиг, CA и пути
-  ocjail validate [--json]    проверить конфиг и локальные зависимости
-  ocjail plan [--json]        локальные изменения без запуска VM
-  ocjail status [--json]      локальное состояние проекта
-  ocjail doctor --host [--json] проверить гипервизор без конфига
-  ocjail update [--base] [--images] [--opencode]  обновить компоненты
+Project setup
+  ocjail init                    Create a starter config without overwriting files
+  ocjail validate [--json]       Check configuration and local dependencies
+  ocjail plan [--json]           Show local changes without starting a VM
+  ocjail trust                   Approve the reviewed configuration, paths and CA
+  ocjail apply [--rebuild] [--refresh-images] [--write-lock | --locked]
+  ocjail apply --dry-run         Preview local changes
+  ocjail status [--json]         Show local project state
+  ocjail doctor --host [--json]  Check virtualization without a project
+  ocjail doctor                  Run checks inside the guest
+
+Maintenance
+  ocjail update [--base] [--images] [--opencode]
+  ocjail rollback                Restore the previous image
   ocjail cache list [--json] | cache prune [--dry-run]
   ocjail sessions | logs ID | stop ID | repair | diff ID
-  ocjail -- ARG...            передать аргументы напрямую OpenCode
-  ocjail rollback             переключить образ на предыдущую сборку
-  ocjail apply [--rebuild] [--refresh-images] [--write-lock | --locked]
-                                 применить ./%s: собрать образ из [image]
-                                 (apt_packages/uv_packages/pnpm_packages; uv,
-                                 Node.js LTS, pnpm, glab и preload-образы запекаются в образ)
-  ocjail doctor               проверки внутри microVM (Docker, preload, tcpdump, сеть, модель)
-  ocjail uninstall            удалить локальный образ и состояние
+  ocjail uninstall               Remove project images and applied state
 
-Конфиг ищется только как ./%s в текущем рабочем каталоге.
-Docker/Podman на хосте не нужны: образ собирается во временной builder microVM,
-preload-образы тянутся через go-containerregistry.
-Auth-прокси (ключи на хосте, сессионные токены в VM) включается любой настройкой
-в секции [proxy] или профилем standard/strict.
-Лимиты: [limits] (max_duration, max_output_bytes, max_tcp_connections, max_network_mbps,
-max_audit_logs) и лимиты [proxy].
-Каталоги хоста монтируются только явными [[mounts]]; OpenCode config_dir из [opencode]
-копируется в /root/.config/opencode внутри microVM. OpenCode стартует в /workspace.
-`, version, config.ConfigFilename, config.ConfigFilename, config.ConfigFilename)
+No host Docker or Podman required. OpenCode starts in /workspace.
+Only explicit [[mounts]] share host directories. The standard and strict
+profiles keep provider keys on the host using the authentication proxy.
+`, version, config.ConfigFilename)
 }
 
 func withSignals() (context.Context, context.CancelFunc) {
@@ -108,18 +101,18 @@ func (r *runner) reportError(err error) int {
 		fmt.Fprintf(r.stderr, "ocjail: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(r.stderr, "ocjail: неожиданная ошибка: %v\n", err)
+	fmt.Fprintf(r.stderr, "ocjail: unexpected error: %v\n", err)
 	return 1
 }
 
 func (r *runner) cmdApply(args []string) int {
 	fs := flag.NewFlagSet("ocjail apply", flag.ContinueOnError)
 	fs.SetOutput(r.stderr)
-	rebuild := fs.Bool("rebuild", false, "пересобрать OCI-образ принудительно")
-	locked := fs.Bool("locked", false, "применить проверенный архив из ocjail.lock")
-	writeLock := fs.Bool("write-lock", false, "создать архив и ocjail.lock")
-	dryRun := fs.Bool("dry-run", false, "показать локальный план без изменений")
-	refreshImages := fs.Bool("refresh-images", false, "заново скачать на хост и сохранить образы из [docker].preload")
+	rebuild := fs.Bool("rebuild", false, "force an OCI image rebuild")
+	locked := fs.Bool("locked", false, "import the verified archive listed in ocjail.lock")
+	writeLock := fs.Bool("write-lock", false, "save the image archive and write ocjail.lock")
+	dryRun := fs.Bool("dry-run", false, "show the local plan without making changes")
+	refreshImages := fs.Bool("refresh-images", false, "download the images in [docker].preload again")
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "usage: ocjail apply [--rebuild] [--refresh-images] [--locked | --write-lock] [--dry-run]\n")
 		fs.PrintDefaults()
@@ -131,11 +124,11 @@ func (r *runner) cmdApply(args []string) int {
 		return 2
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(r.stderr, "ocjail apply: лишние аргументы: %v\n", fs.Args())
+		fmt.Fprintf(r.stderr, "ocjail apply: unexpected arguments: %v\n", fs.Args())
 		return 2
 	}
 	if *locked && (*writeLock || *rebuild || *refreshImages) {
-		fmt.Fprintln(r.stderr, "--locked несовместим с пересборкой или обновлением")
+		fmt.Fprintln(r.stderr, "--locked cannot be combined with a rebuild or refresh")
 		return 2
 	}
 	cfg, err := r.loadConfig()
@@ -144,7 +137,7 @@ func (r *runner) cmdApply(args []string) int {
 	}
 	if *dryRun {
 		if *locked || *writeLock || *rebuild || *refreshImages {
-			fmt.Fprintln(r.stderr, "--dry-run используется отдельно")
+			fmt.Fprintln(r.stderr, "use --dry-run on its own")
 			return 2
 		}
 		data, err := app.Inspect(cfg)
@@ -174,7 +167,7 @@ func (r *runner) noArgCommand(name string, args []string) (bool, int) {
 		return false, 2
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(r.stderr, "ocjail %s: лишние аргументы: %v\n", name, fs.Args())
+		fmt.Fprintf(r.stderr, "ocjail %s: unexpected arguments: %v\n", name, fs.Args())
 		return false, 2
 	}
 	return true, 0
@@ -258,7 +251,7 @@ func (r *runner) run(raw []string) int {
 			if err := cfg.Trust(); err != nil {
 				return r.reportError(err)
 			}
-			fmt.Fprintln(r.stdout, "Подтверждён конфиг", cfg.Source, cfg.RawSHA256)
+			fmt.Fprintln(r.stdout, "Trusted configuration", cfg.Source, cfg.RawSHA256)
 			return 0
 		case "init":
 			return r.cmdInit(raw[1:])

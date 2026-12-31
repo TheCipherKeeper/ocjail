@@ -59,7 +59,7 @@ func TestVersionAndHelp(t *testing.T) {
 			t.Errorf("%s exit code = %d", flag, code)
 		}
 		help := stdout.String()
-		for _, needle := range []string{"ocjail " + Version, "ocjail apply", "ocjail doctor", "Docker/Podman на хосте не нужны", "[[mounts]]"} {
+		for _, needle := range []string{"ocjail " + Version, "ocjail apply", "ocjail doctor", "No host Docker or Podman required", "[[mounts]]"} {
 			if !strings.Contains(help, needle) {
 				t.Errorf("%s help missing %q", flag, needle)
 			}
@@ -103,11 +103,11 @@ func TestApplyFlagsAndArgs(t *testing.T) {
 
 func TestApplyReportsErrors(t *testing.T) {
 	r, _, stderr := newTestRunner(t)
-	r.loadConfig = func() (*config.Config, error) { return nil, config.Errorf("нет конфига") }
+	r.loadConfig = func() (*config.Config, error) { return nil, config.Errorf("configuration missing") }
 	if code := r.run([]string{"apply"}); code != 1 {
 		t.Errorf("exit code = %d, want 1", code)
 	}
-	if !strings.Contains(stderr.String(), "ocjail: нет конфига") {
+	if !strings.Contains(stderr.String(), "ocjail: configuration missing") {
 		t.Errorf("stderr = %q", stderr.String())
 	}
 
@@ -118,7 +118,7 @@ func TestApplyReportsErrors(t *testing.T) {
 	if code := r2.run([]string{"apply"}); code != 1 {
 		t.Errorf("unexpected error exit code = %d, want 1", code)
 	}
-	if !strings.Contains(stderr2.String(), "неожиданная ошибка: boom") {
+	if !strings.Contains(stderr2.String(), "unexpected error: boom") {
 		t.Errorf("stderr = %q", stderr2.String())
 	}
 
@@ -148,7 +148,7 @@ func TestDoctorAndUninstallDispatch(t *testing.T) {
 	}
 
 	r2, _, _ := newTestRunner(t)
-	r2.checkVirtualization = func() error { return config.Errorf("нет /dev/kvm") }
+	r2.checkVirtualization = func() error { return config.Errorf("/dev/kvm missing") }
 	r2.runDoctor = func(context.Context, *config.Config) (int, error) {
 		t.Error("runDoctor must not be called when virtualization check fails")
 		return 0, nil

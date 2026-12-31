@@ -271,25 +271,25 @@ func TestPrepareSkipsSymlinkedSecretFile(t *testing.T) {
 	}
 }
 
-func TestPrepareLegacyProviderSchema(t *testing.T) {
+func TestPrepareProviderOptions(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "opencode.jsonc"), `{
-  // legacy schema
+  // alternate schema
   "provider": {
-    "legacy": {
+    "alternate": {
       "options": {
         "baseURL": "https://192.168.77.2:8443/v1",
-        "apiKey": "legacy-literal-key",
+        "apiKey": "alternate-literal-key",
       },
     },
   },
 }`)
 	plan, err := Prepare(proxyConfig(dir))
 	if err != nil {
-		t.Fatalf("Prepare legacy: %v", err)
+		t.Fatalf("Prepare alternate: %v", err)
 	}
 	providers := plan.Providers()
-	if len(providers) != 1 || providers[0].ID != "legacy" || providers[0].APIKey != "legacy-literal-key" {
+	if len(providers) != 1 || providers[0].ID != "alternate" || providers[0].APIKey != "alternate-literal-key" {
 		t.Fatalf("providers = %+v", providers)
 	}
 	outDir, env, cleanup, err := plan.Materialize("http://host.microsandbox.internal:1/v1")
@@ -297,20 +297,20 @@ func TestPrepareLegacyProviderSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cleanup()
-	if _, ok := env["OCJAIL_PROXY_TOKEN_LEGACY"]; !ok {
+	if _, ok := env["OCJAIL_PROXY_TOKEN_ALTERNATE"]; !ok {
 		t.Errorf("env = %v", env)
 	}
 	raw, _ := os.ReadFile(filepath.Join(outDir, "opencode.jsonc"))
-	if strings.Contains(string(raw), "legacy-literal-key") {
-		t.Error("literal key leaked into generated legacy config")
+	if strings.Contains(string(raw), "alternate-literal-key") {
+		t.Error("literal key leaked into generated alternate config")
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
 	}
-	options := doc["provider"].(map[string]any)["legacy"].(map[string]any)["options"].(map[string]any)
-	if options["baseURL"] != "{env:OCJAIL_PROXY_URL}" || options["apiKey"] != "{env:OCJAIL_PROXY_TOKEN_LEGACY}" {
-		t.Errorf("legacy options = %v", options)
+	options := doc["provider"].(map[string]any)["alternate"].(map[string]any)["options"].(map[string]any)
+	if options["baseURL"] != "{env:OCJAIL_PROXY_URL}" || options["apiKey"] != "{env:OCJAIL_PROXY_TOKEN_ALTERNATE}" {
+		t.Errorf("alternate options = %v", options)
 	}
 }
 
@@ -335,7 +335,7 @@ func TestReadLimitedFileAndDecodeDocument(t *testing.T) {
 	if err != nil || doc == nil {
 		t.Errorf("decode valid = %v, %v", doc, err)
 	}
-	if _, err := decodeDocument([]byte(`{"a":1} {"b":2}`)); err == nil || !strings.Contains(err.Error(), "один JSON-объект") {
+	if _, err := decodeDocument([]byte(`{"a":1} {"b":2}`)); err == nil || !strings.Contains(err.Error(), "one JSON object") {
 		t.Errorf("trailing JSON must fail, got %v", err)
 	}
 	if _, err := decodeDocument([]byte(`null`)); err == nil {
@@ -379,28 +379,28 @@ func TestPrepareErrors(t *testing.T) {
 		dir := t.TempDir()
 		writeFile(t, filepath.Join(dir, "opencode.json"), `{}`)
 		writeFile(t, filepath.Join(dir, "opencode.jsonc"), `{}`)
-		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "одновременно") {
+		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "contains both") {
 			t.Errorf("expected both-files error, got %v", err)
 		}
 	})
 	t.Run("no-matching-provider", func(t *testing.T) {
 		dir := t.TempDir()
 		writeFile(t, filepath.Join(dir, "opencode.json"), `{"providers":{"x":{"settings":{"baseURL":"https://example.com/v1","apiKey":"k"}}}}`)
-		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "нет ни одного provider") {
+		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "no provider") {
 			t.Errorf("expected no-provider error, got %v", err)
 		}
 	})
 	t.Run("missing-key-file", func(t *testing.T) {
 		dir := t.TempDir()
 		writeFile(t, filepath.Join(dir, "opencode.json"), `{"providers":{"x":{"settings":{"baseURL":"https://192.168.77.2:8443/v1","apiKey":"{file:secrets/missing}"}}}}`)
-		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "провайдера x") {
+		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "provider x") {
 			t.Errorf("expected key-file error naming provider only, got %v", err)
 		}
 	})
 	t.Run("oversized-config-file", func(t *testing.T) {
 		dir := t.TempDir()
 		writeFile(t, filepath.Join(dir, "opencode.json"), strings.Repeat(" ", maxConfigBytes+1))
-		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "слишком большой") {
+		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "too large") {
 			t.Errorf("expected oversized config error, got %v", err)
 		}
 	})
@@ -408,7 +408,7 @@ func TestPrepareErrors(t *testing.T) {
 		dir := t.TempDir()
 		writeFile(t, filepath.Join(dir, "secrets", "huge"), strings.Repeat("k", maxKeyFileBytes+1))
 		writeFile(t, filepath.Join(dir, "opencode.json"), `{"providers":{"x":{"settings":{"baseURL":"https://192.168.77.2:8443/v1","apiKey":"{file:secrets/huge}"}}}}`)
-		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "слишком большой") {
+		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "too large") {
 			t.Errorf("expected oversized key error, got %v", err)
 		}
 	})
@@ -416,7 +416,7 @@ func TestPrepareErrors(t *testing.T) {
 		dir := t.TempDir()
 		writeFile(t, filepath.Join(dir, "secrets", "empty"), " \n")
 		writeFile(t, filepath.Join(dir, "opencode.json"), `{"providers":{"x":{"settings":{"baseURL":"https://192.168.77.2:8443/v1","apiKey":"{file:secrets/empty}"}}}}`)
-		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "пуст") {
+		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "empty") {
 			t.Errorf("expected empty-key error, got %v", err)
 		}
 	})
@@ -430,14 +430,14 @@ func TestPrepareErrors(t *testing.T) {
 	t.Run("apiKey-not-string", func(t *testing.T) {
 		dir := t.TempDir()
 		writeFile(t, filepath.Join(dir, "opencode.json"), `{"providers":{"x":{"settings":{"baseURL":"https://192.168.77.2:8443/v1","apiKey":123}}}}`)
-		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "должен быть строкой") {
+		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "must be a string") {
 			t.Errorf("expected apiKey type error, got %v", err)
 		}
 	})
 	t.Run("apiKey-literal-control-chars", func(t *testing.T) {
 		dir := t.TempDir()
 		writeFile(t, filepath.Join(dir, "opencode.json"), `{"providers":{"x":{"settings":{"baseURL":"https://192.168.77.2:8443/v1","apiKey":"sk-bad\nInjected: yes"}}}}`)
-		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "управляющие символы") {
+		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "control characters") {
 			t.Errorf("expected control-char apiKey error, got %v", err)
 		}
 	})
@@ -445,7 +445,7 @@ func TestPrepareErrors(t *testing.T) {
 		dir := t.TempDir()
 		writeFile(t, filepath.Join(dir, "secrets", "bad"), "line1\nline2\n")
 		writeFile(t, filepath.Join(dir, "opencode.json"), `{"providers":{"x":{"settings":{"baseURL":"https://192.168.77.2:8443/v1","apiKey":"{file:secrets/bad}"}}}}`)
-		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "управляющие символы") {
+		if _, err := Prepare(proxyConfig(dir)); err == nil || !strings.Contains(err.Error(), "control characters") {
 			t.Errorf("expected control-char file key error, got %v", err)
 		}
 	})

@@ -620,7 +620,7 @@ func TestSanitizeAuditPath(t *testing.T) {
 	}
 	// Multi-byte runes must not be split in the middle, including with an odd prefix.
 	for _, prefix := range []string{"/v1/", "/"} {
-		unicodeLong := prefix + strings.Repeat("я", 600)
+		unicodeLong := prefix + strings.Repeat("\u00e9", 600)
 		got = sanitizeAuditPath(unicodeLong)
 		if len(got) > maxAuditPathBytes || !utf8.ValidString(got) {
 			t.Errorf("unicode path truncation invalid (prefix %q): len=%d valid=%v", prefix, len(got), utf8.ValidString(got))

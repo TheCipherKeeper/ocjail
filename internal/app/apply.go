@@ -57,7 +57,7 @@ func formatLimitCount(n int) string {
 func printSummary(w io.Writer, cfg *config.Config) {
 	fmt.Fprintf(w, "[sessions] %s\n", cfg.Sandbox.SessionsDir)
 	fmt.Fprintf(w, "[endpoint] CA: %s\n", cfg.Endpoint.CACert)
-	binaryDisplay := "(поиск в PATH / ~/.opencode/bin)"
+	binaryDisplay := "(search PATH and ~/.opencode/bin)"
 	if cfg.OpenCode.BinaryURL != "" {
 		binaryDisplay, _, _ = strings.Cut(cfg.OpenCode.BinaryURL, "?")
 	} else if cfg.OpenCode.Binary != "" {
@@ -73,21 +73,21 @@ func printSummary(w io.Writer, cfg *config.Config) {
 		fmt.Fprintf(w, "[mount] %s -> %s (%s)\n", mount.Source, mount.Target, attrs)
 	}
 	fmt.Fprintf(w, "[image] base: %s\n", config.BaseImage)
-	fmt.Fprintf(w, "[image] apt-пакеты: %s\n", strings.Join(cfg.Image.AptPackages, ", "))
-	uvDisplay := "(нет)"
+	fmt.Fprintf(w, "[image] apt packages: %s\n", strings.Join(cfg.Image.AptPackages, ", "))
+	uvDisplay := "(none)"
 	if len(cfg.Image.UVPackages) > 0 {
 		uvDisplay = strings.Join(cfg.Image.UVPackages, ", ")
 	}
-	fmt.Fprintf(w, "[image] uv-пакеты: %s\n", uvDisplay)
-	pnpmDisplay := "(нет)"
+	fmt.Fprintf(w, "[image] uv packages: %s\n", uvDisplay)
+	pnpmDisplay := "(none)"
 	if len(cfg.Image.PNPMPackages) > 0 {
 		pnpmDisplay = strings.Join(cfg.Image.PNPMPackages, ", ")
 	}
-	fmt.Fprintf(w, "[image] pnpm-пакеты: %s\n", pnpmDisplay)
+	fmt.Fprintf(w, "[image] pnpm packages: %s\n", pnpmDisplay)
 	fmt.Fprintf(w, "[state] endpoint: %s\n", cfg.Endpoint.URL)
 	if cfg.Proxy.Enabled {
 		fmt.Fprintf(
-			w, "[proxy] включён: allow_paths=%s, body=%s, rpm=%d, total=%s, concurrent=%d, timeout=%ds\n",
+			w, "[proxy] enabled: allow_paths=%s, body=%s, rpm=%d, total=%s, concurrent=%d, timeout=%ds\n",
 			strings.Join(cfg.Proxy.AllowPaths, ","),
 			formatLimitBytes(cfg.Proxy.MaxBodyBytes),
 			cfg.Proxy.MaxRequestsPerMinute,
@@ -96,7 +96,7 @@ func printSummary(w io.Writer, cfg *config.Config) {
 			cfg.Proxy.UpstreamTimeoutSec,
 		)
 	} else {
-		fmt.Fprintln(w, "[proxy] выключен (config_dir копируется в VM как есть)")
+		fmt.Fprintln(w, "[proxy] disabled (config_dir is copied into the VM unchanged)")
 	}
 	networkDisplay := "unlimited"
 	if cfg.Limits.MaxNetworkMbps > 0 {
@@ -125,20 +125,20 @@ func buildReasons(
 		reasons = append(reasons, "--refresh-images")
 	}
 	if !imageExists {
-		reasons = append(reasons, "образ отсутствует в microsandbox")
+		reasons = append(reasons, "image missing from microsandbox")
 	}
 	if meta == nil {
-		reasons = append(reasons, "состояние ещё не применялось")
+		reasons = append(reasons, "configuration has not been applied")
 		return reasons
 	}
 	if meta.OpencodeSHA256 != opencodeSHA {
-		reasons = append(reasons, "бинарь OpenCode изменился")
+		reasons = append(reasons, "OpenCode binary changed")
 	}
 	if meta.Image != imageTag {
-		reasons = append(reasons, "изменился тег образа")
+		reasons = append(reasons, "image tag changed")
 	}
 	if meta.ImageSpecSHA256 != imageSpecSHA {
-		reasons = append(reasons, "изменились [image] apt_packages/uv_packages/pnpm_packages или builder/guest helper")
+		reasons = append(reasons, "[image] packages, builder script, preload list or guest helper changed")
 	}
 	return reasons
 }
@@ -159,7 +159,7 @@ type ApplyOptions struct {
 
 func Apply(ctx context.Context, cfg *config.Config, opts ApplyOptions) error {
 	if opts.Locked && (opts.WriteLock || opts.Rebuild || opts.RefreshImages || opts.RefreshBase || opts.RefreshBinary) {
-		return config.Errorf("--locked несовместим с обновлением или пересборкой")
+		return config.Errorf("--locked cannot be combined with an update or rebuild")
 	}
 	if err := cfg.CheckTrust(); err != nil {
 		return err
@@ -174,7 +174,7 @@ func Apply(ctx context.Context, cfg *config.Config, opts ApplyOptions) error {
 		// Fail before any heavy work if OpenCode config/key resolution for the
 		// auth proxy is broken. Prepare has no side effects on host files.
 		if _, err := opencodecfg.Prepare(cfg); err != nil {
-			return config.Errorf("проверка auth-прокси не пройдена: %v", err)
+			return config.Errorf("auth proxy check failed: %v", err)
 		}
 	}
 	projectLock, err := cfg.Lock(false)
@@ -196,11 +196,11 @@ func Apply(ctx context.Context, cfg *config.Config, opts ApplyOptions) error {
 	}
 	buildScript, err := image.RenderBuildScript(cfg)
 	if err != nil {
-		return config.Errorf("не удалось сгенерировать скрипт сборки образа: %v", err)
+		return config.Errorf("cannot generate image build script: %v", err)
 	}
 	imageSpecSHA, err := image.ImageSpecSHA256(cfg, guestBin)
 	if err != nil {
-		return config.Errorf("не удалось вычислить хэш спецификации образа: %v", err)
+		return config.Errorf("cannot hash image specification: %v", err)
 	}
 	meta := config.ReadAppliedMeta(cfg)
 	if opts.Locked {
@@ -223,10 +223,10 @@ func Apply(ctx context.Context, cfg *config.Config, opts ApplyOptions) error {
 	defer cleanupOpenCode()
 	opencodeSHA, err := FileSHA256(opencodeBin)
 	if err != nil {
-		return config.Errorf("не удалось вычислить SHA-256 OpenCode: %v", err)
+		return config.Errorf("cannot compute OpenCode SHA-256: %v", err)
 	}
 	if cfg.OpenCode.BinarySHA256 != "" && cfg.OpenCode.BinarySHA256 != opencodeSHA {
-		return config.Errorf("OpenCode изменился после проверки")
+		return config.Errorf("OpenCode changed after verification")
 	}
 	imageExists := false
 	if meta != nil {
@@ -236,7 +236,7 @@ func Apply(ctx context.Context, cfg *config.Config, opts ApplyOptions) error {
 	}
 
 	if reasons := buildReasons(opts.Rebuild || opts.WriteLock || opts.RefreshBase, opts.RefreshImages, imageExists, meta, opencodeSHA, imageSpecSHA, cfg.Sandbox.Image); len(reasons) > 0 {
-		fmt.Printf("[image] сборка нужна: %s\n", strings.Join(reasons, ", "))
+		fmt.Printf("[image] rebuild required: %s\n", strings.Join(reasons, ", "))
 		if err := nextGeneration(cfg); err != nil {
 			return err
 		}
@@ -250,7 +250,7 @@ func Apply(ctx context.Context, cfg *config.Config, opts ApplyOptions) error {
 			return err
 		}
 	} else {
-		fmt.Printf("[image] %s уже актуален (OpenCode и [image] не менялись)\n", cfg.Sandbox.Image)
+		fmt.Printf("[image] %s is up to date\n", cfg.Sandbox.Image)
 	}
 
 	return commitGeneration(ctx, cfg, meta, opencodeSHA, imageSpecSHA)
@@ -267,18 +267,18 @@ func nextGeneration(cfg *config.Config) error {
 
 func commitGeneration(ctx context.Context, cfg *config.Config, meta *config.AppliedMeta, opencodeSHA, imageSpecSHA string) error {
 	if _, err := microsandbox.Image.Get(ctx, cfg.Sandbox.Image); err != nil {
-		return config.Errorf("образ не найден после импорта: %v", err)
+		return config.Errorf("image missing after import: %v", err)
 	}
 	if err := config.WriteAppliedMeta(cfg, opencodeSHA, imageSpecSHA); err != nil {
 		return err
 	}
 	if meta != nil && meta.Previous != nil && meta.Image != cfg.Sandbox.Image {
 		if err := microsandbox.Image.Remove(ctx, meta.Previous.Image, false); err != nil {
-			fmt.Fprintf(os.Stderr, "Предыдущий архивный образ %s сохранён: %v\n", meta.Previous.Image, err)
+			fmt.Fprintf(os.Stderr, "Could not remove older image %s: %v\n", meta.Previous.Image, err)
 		}
 	}
 	printSummary(os.Stdout, cfg)
-	fmt.Println("[done] применено. Проверка: ocjail doctor; запуск: ocjail")
+	fmt.Println("[done] Configuration applied. Run ocjail doctor to check it or ocjail to start.")
 	return nil
 }
 
@@ -294,21 +294,21 @@ func Rollback(ctx context.Context, cfg *config.Config) error {
 	defer lock.Close()
 	active := config.ReadAppliedMeta(cfg)
 	if active == nil || active.Previous == nil {
-		return config.Errorf("нет предыдущей версии образа")
+		return config.Errorf("no previous image available")
 	}
 	prev := active.Previous
 	if prev.ConfigSHA256 != cfg.RawSHA256 || prev.RuntimeFingerprint != config.RuntimeFingerprint(cfg) {
-		return config.Errorf("для отката сначала восстановите прежний ocjail.toml и пути (SHA-256 %s)", prev.ConfigSHA256)
+		return config.Errorf("restore the previous ocjail.toml and paths before rollback (SHA-256 %s)", prev.ConfigSHA256)
 	}
 	if _, err := microsandbox.Image.Get(ctx, prev.Image); err != nil {
-		return config.Errorf("образ отката недоступен: %v", err)
+		return config.Errorf("rollback image unavailable: %v", err)
 	}
 	active.Previous = nil
 	prev.Previous = active
 	return config.SaveAppliedMeta(cfg, prev)
 }
 
-// UninstallConfig preserves session history and never removes a shared legacy tag.
+// UninstallConfig preserves session history and only removes images owned by this project.
 func UninstallConfig(ctx context.Context, cfg *config.Config) error {
 	if err := cfg.CheckTrust(); err != nil {
 		return err
@@ -320,10 +320,10 @@ func UninstallConfig(ctx context.Context, cfg *config.Config) error {
 	defer lock.Close()
 	active := config.ReadAppliedMeta(cfg)
 	if active == nil {
-		return config.Errorf("нет валидного состояния этого проекта")
+		return config.Errorf("no valid state for this project")
 	}
 	if !sandbox.RuntimeReady() {
-		return config.Errorf("runtime microsandbox недоступен")
+		return config.Errorf("microsandbox runtime unavailable")
 	}
 	if active.Previous != nil {
 		if err := microsandbox.Image.Remove(ctx, active.Previous.Image, false); err != nil {

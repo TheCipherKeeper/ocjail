@@ -31,12 +31,12 @@ func TestBuildReasons(t *testing.T) {
 		t.Errorf("refresh reasons = %v", reasons)
 	}
 	reasons = buildReasons(false, false, false, nil, "open-sha", "spec-sha", "ocjail:local")
-	if len(reasons) != 2 || !strings.Contains(strings.Join(reasons, "|"), "отсутствует") || !strings.Contains(strings.Join(reasons, "|"), "не применялось") {
+	if len(reasons) != 2 || !strings.Contains(strings.Join(reasons, "|"), "missing") || !strings.Contains(strings.Join(reasons, "|"), "not been applied") {
 		t.Errorf("missing image+state reasons = %v", reasons)
 	}
 	reasons = buildReasons(false, false, true, meta, "other-open", "other-spec", "ocjail-go:local")
 	joined := strings.Join(reasons, "|")
-	for _, needle := range []string{"OpenCode", "тег образа", "[image]"} {
+	for _, needle := range []string{"OpenCode", "image tag", "[image]"} {
 		if !strings.Contains(joined, needle) {
 			t.Errorf("reasons %q missing %q", joined, needle)
 		}
@@ -92,11 +92,11 @@ func TestPrintSummary(t *testing.T) {
 		"[mount] /home/user/project -> /workspace (rw)",
 		"[mount] /home/user/data -> /mnt/data (ro)",
 		"[image] base: ubuntu:24.04",
-		"[image] apt-пакеты: curl, python3",
-		"[image] uv-пакеты: poetry",
-		"[image] pnpm-пакеты: typescript",
+		"[image] apt packages: curl, python3",
+		"[image] uv packages: poetry",
+		"[image] pnpm packages: typescript",
 		"[state] endpoint: https://192.168.77.2:8443/v1",
-		"[proxy] включён: allow_paths=/models,/chat/completions, body=8MiB, rpm=120, total=1000, concurrent=4, timeout=300s",
+		"[proxy] enabled: allow_paths=/models,/chat/completions, body=8MiB, rpm=120, total=1000, concurrent=4, timeout=300s",
 		"[limits] duration=4h, output=64MiB, tcp=64, network=unlimited",
 	} {
 		if !strings.Contains(text, needle) {
@@ -113,9 +113,9 @@ func TestPrintSummary(t *testing.T) {
 	out.Reset()
 	printSummary(&out, cfg2)
 	if !strings.Contains(out.String(), "[opencode] binary: https://example.com/opencode.tgz") ||
-		!strings.Contains(out.String(), "[image] uv-пакеты: (нет)") ||
-		!strings.Contains(out.String(), "[image] pnpm-пакеты: (нет)") ||
-		!strings.Contains(out.String(), "[proxy] выключен (config_dir копируется в VM как есть)") ||
+		!strings.Contains(out.String(), "[image] uv packages: (none)") ||
+		!strings.Contains(out.String(), "[image] pnpm packages: (none)") ||
+		!strings.Contains(out.String(), "[proxy] disabled (config_dir is copied into the VM unchanged)") ||
 		!strings.Contains(out.String(), "[limits] duration=unlimited, output=unlimited, tcp=unlimited, network=unlimited") {
 		t.Errorf("summary formatting:\n%s", out.String())
 	}
@@ -187,7 +187,7 @@ func TestFindOpenCodeBinaryFromPATHAndFallback(t *testing.T) {
 	// Nothing available -> clear user-facing error.
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
-	if _, _, err := FindOpenCodeBinary(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "opencode не найден") {
+	if _, _, err := FindOpenCodeBinary(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "opencode not found") {
 		t.Fatalf("expected not-found error, got %v", err)
 	}
 }

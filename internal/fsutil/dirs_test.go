@@ -56,7 +56,7 @@ func TestEnsureSubdirectoryRejectsSymlinksAndFiles(t *testing.T) {
 		if err := os.Symlink(realRoot, link); err != nil {
 			t.Fatal(err)
 		}
-		if err := EnsureSubdirectory(link, 0o700, "guest"); err == nil || !strings.Contains(err.Error(), "обычным каталогом") {
+		if err := EnsureSubdirectory(link, 0o700, "guest"); err == nil || !strings.Contains(err.Error(), "regular directory") {
 			t.Errorf("symlink root must be rejected, got %v", err)
 		}
 		if _, err := os.Stat(filepath.Join(realRoot, "guest")); !os.IsNotExist(err) {
@@ -72,7 +72,7 @@ func TestEnsureSubdirectoryRejectsSymlinksAndFiles(t *testing.T) {
 		if err := os.Symlink(target, filepath.Join(root, "guest")); err != nil {
 			t.Fatal(err)
 		}
-		if err := EnsureSubdirectory(root, 0o700, "guest", "docker-images"); err == nil || !strings.Contains(err.Error(), "обычным каталогом") {
+		if err := EnsureSubdirectory(root, 0o700, "guest", "docker-images"); err == nil || !strings.Contains(err.Error(), "regular directory") {
 			t.Errorf("symlink component must be rejected, got %v", err)
 		}
 		if _, err := os.Stat(filepath.Join(target, "docker-images")); !os.IsNotExist(err) {
@@ -84,7 +84,7 @@ func TestEnsureSubdirectoryRejectsSymlinksAndFiles(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, "logs"), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := EnsureSubdirectory(root, 0o700, "logs"); err == nil || !strings.Contains(err.Error(), "обычным каталогом") {
+		if err := EnsureSubdirectory(root, 0o700, "logs"); err == nil || !strings.Contains(err.Error(), "regular directory") {
 			t.Errorf("file component must be rejected, got %v", err)
 		}
 	})

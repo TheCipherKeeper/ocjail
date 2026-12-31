@@ -26,6 +26,6 @@ func GuestBinary(arch string) ([]byte, error) {
 	case "arm64":
 		return GuestLinuxARM64, nil
 	default:
-		return nil, fmt.Errorf("неподдерживаемая архитектура гостя: %s", arch)
+		return nil, fmt.Errorf("unsupported guest architecture: %s", arch)
 	}
 }

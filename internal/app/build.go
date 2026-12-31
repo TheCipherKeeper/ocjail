@@ -26,7 +26,7 @@ import (
 func guestBinaryForHost() ([]byte, error) {
 	arch := runtime.GOARCH
 	if arch != "amd64" && arch != "arm64" {
-		return nil, config.Errorf("неподдерживаемая архитектура хоста: %s", arch)
+		return nil, config.Errorf("unsupported host architecture: %s", arch)
 	}
 	bin, err := assets.GuestBinary(arch)
 	if err != nil {
@@ -70,7 +70,7 @@ func newBuilderBaseTag() (string, error) {
 func rootfsLayerPaths(buildDir string) ([]string, error) {
 	entries, err := os.ReadDir(buildDir)
 	if err != nil {
-		return nil, config.Errorf("не удалось прочитать каталог сборки %s: %v", buildDir, err)
+		return nil, config.Errorf("cannot read build directory %s: %v", buildDir, err)
 	}
 	layers := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -84,7 +84,7 @@ func rootfsLayerPaths(buildDir string) ([]string, error) {
 	sort.Strings(layers)
 	if len(layers) == 0 {
 		return nil, config.Errorf(
-			"builder microVM не создал rootfs-слои (%s*%s) в %s",
+			"builder microVM produced no rootfs layers (%s*%s) in %s",
 			config.GuestBuilderLayerPrefix, config.GuestBuilderLayerSuffix, buildDir,
 		)
 	}
@@ -100,17 +100,17 @@ func rootfsLayerPaths(buildDir string) ([]string, error) {
 func BuildImage(ctx context.Context, cfg *config.Config, opencodeBin, binarySHA string, guestBin []byte, script string, refreshPreloads, refreshBase bool, archive func(string) error) error {
 	platform := registry.DefaultPlatform()
 	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
-		return config.Errorf("неподдерживаемая архитектура для сборки образа: %s", runtime.GOARCH)
+		return config.Errorf("unsupported image build architecture: %s", runtime.GOARCH)
 	}
 	// Keep build temporaries in the cache filesystem (not os.TempDir(), which
 	// is often a small tmpfs): the exported rootfs and final archive are many
 	// gigabytes and would otherwise fill /tmp even when the cache disk has room.
 	if err := fsutil.EnsureSubdirectory(config.CacheDir(), 0o700, "tmp"); err != nil {
-		return config.Errorf("не удалось подготовить временный каталог сборки в кэше %s: %v", config.CacheDir(), err)
+		return config.Errorf("cannot prepare temporary build directory in cache %s: %v", config.CacheDir(), err)
 	}
 	tmp, err := os.MkdirTemp(filepath.Join(config.CacheDir(), "tmp"), "ocjail-image-*")
 	if err != nil {
-		return config.Errorf("не удалось создать временный каталог сборки: %v", err)
+		return config.Errorf("cannot create temporary build directory: %v", err)
 	}
 	defer os.RemoveAll(tmp)
 	if err := os.WriteFile(filepath.Join(tmp, ".ocjail-build"), []byte("1\n"), 0o600); err != nil {
@@ -118,29 +118,29 @@ func BuildImage(ctx context.Context, cfg *config.Config, opencodeBin, binarySHA 
 	}
 	if free, freeErr := fsutil.FreeBytes(tmp); freeErr == nil {
 		if free < 512<<20 {
-			return config.Errorf("для начала сборки в %s требуется минимум 512 MiB свободного места", tmp)
+			return config.Errorf("building in %s requires at least 512 MiB of free space", tmp)
 		}
-		fmt.Printf("[image] временный каталог сборки: %s (свободно %.1f GiB)\n", tmp, float64(free)/(1<<30))
+		fmt.Printf("[image] temporary build directory: %s (%.1f GiB free)\n", tmp, float64(free)/(1<<30))
 	}
 
 	buildDir := filepath.Join(tmp, "build")
 	if err := os.MkdirAll(buildDir, 0o700); err != nil {
-		return config.Errorf("не удалось создать каталог сборки %s: %v", buildDir, err)
+		return config.Errorf("cannot create build directory %s: %v", buildDir, err)
 	}
 	if err := copyFile(opencodeBin, filepath.Join(buildDir, "opencode"), 0o755); err != nil {
-		return config.Errorf("не удалось скопировать OpenCode в контекст сборки: %v", err)
+		return config.Errorf("cannot copy OpenCode into the build context: %v", err)
 	}
 	if copied, err := FileSHA256(filepath.Join(buildDir, "opencode")); err != nil || copied != binarySHA {
-		return config.Errorf("OpenCode изменился во время копирования")
+		return config.Errorf("OpenCode changed during the copy")
 	}
 	guestPath := filepath.Join(buildDir, "ocjail-guest")
 	if err := os.WriteFile(guestPath, guestBin, 0o755); err != nil {
-		return config.Errorf("не удалось записать гостевой helper: %v", err)
+		return config.Errorf("cannot write guest helper: %v", err)
 	}
 	_ = os.Chmod(guestPath, 0o755)
 
 	if err := fsutil.EnsureSubdirectory(config.CacheDir(), 0o700, "images"); err != nil {
-		return config.Errorf("не удалось подготовить кэш образов %s: %v", config.CacheDir(), err)
+		return config.Errorf("cannot prepare image cache %s: %v", config.CacheDir(), err)
 	}
 	baseArchive := filepath.Join(config.CacheDir(), "images", "base-"+platform.Architecture+".tar")
 	var localBase v1.Image
@@ -149,7 +149,7 @@ func BuildImage(ctx context.Context, cfg *config.Config, opencodeBin, binarySHA 
 		if cached, loadErr := registry.LoadDockerArchive(baseArchive); loadErr == nil {
 			if cf, cfErr := cached.ConfigFile(); cfErr == nil && cf.OS == platform.OS && cf.Architecture == platform.Architecture {
 				localBase = cached
-				fmt.Printf("[image] базовый образ из кэша: %s\n", baseArchive)
+				fmt.Printf("[image] cached base image: %s\n", baseArchive)
 			}
 		}
 	}
@@ -157,31 +157,31 @@ func BuildImage(ctx context.Context, cfg *config.Config, opencodeBin, binarySHA 
 		fmt.Printf("[image] pull base %s (%s)\n", config.BaseImage, platform.String())
 		baseRefForArchive, baseImg, pullErr := registry.PullImage(ctx, config.BaseImage, registry.PullOptions{Platform: platform})
 		if pullErr != nil {
-			return config.Errorf("не удалось скачать базовый образ: %v", pullErr)
+			return config.Errorf("cannot download base image: %v", pullErr)
 		}
-		fmt.Println("[image] сохранение базового образа в кэш")
+		fmt.Println("[image] caching base image")
 		if err := registry.WriteDockerArchiveWithProgress(
 			baseRefForArchive, baseImg, baseArchive,
 			newProgressPrinter(os.Stdout, "image", "base "+config.BaseImage).Update,
 		); err != nil {
-			return config.Errorf("не удалось подготовить базовый образ: %v", err)
+			return config.Errorf("cannot prepare base image: %v", err)
 		}
 		localBase, err = registry.LoadDockerArchive(baseArchive)
 		if err != nil {
-			return config.Errorf("не удалось прочитать базовый образ из архива: %v", err)
+			return config.Errorf("cannot read base image from archive: %v", err)
 		}
 	}
 
 	builderBaseTag, err := newBuilderBaseTag()
 	if err != nil {
-		return config.Errorf("не удалось сгенерировать временный тег базового образа: %v", err)
+		return config.Errorf("cannot generate temporary base image tag: %v", err)
 	}
 	handles, err := microsandbox.Image.Load(ctx, baseArchive, builderBaseTag)
 	if err != nil {
-		return config.Errorf("Image.load базового образа не удался: %v", err)
+		return config.Errorf("cannot load base image: %v", err)
 	}
 	if len(handles) == 0 {
-		return config.Errorf("Image.load базового образа не вернул ссылку")
+		return config.Errorf("base image import returned no reference")
 	}
 	baseRef := handles[0].Reference()
 	if baseRef == "" {
@@ -198,17 +198,17 @@ func BuildImage(ctx context.Context, cfg *config.Config, opencodeBin, binarySHA 
 	defer removeBuilderBase()
 
 	if err := fsutil.EnsureSubdirectory(config.CacheDir(), 0o700, "preloads"); err != nil {
-		return config.Errorf("не удалось подготовить кэш preload-образов %s: %v", config.CacheDir(), err)
+		return config.Errorf("cannot prepare preload cache %s: %v", config.CacheDir(), err)
 	}
 	// Mount only this build's selection. Never prune or expose another project's cache.
 	preloadCacheDir := filepath.Join(tmp, "preloads")
 	if err := os.Mkdir(preloadCacheDir, 0o700); err != nil {
 		return err
 	}
-	fmt.Println("[image] сборка в builder microVM (пакеты, инструменты, preload + экспорт rootfs)...")
+	fmt.Println("[image] installing packages and tools, staging preloads and exporting rootfs...")
 	if err := sandbox.RunImageBuilder(ctx, cfg, baseRef, buildDir, script, preloadCacheDir, func(ctx context.Context) error {
 		if len(cfg.Docker.Preload) > 0 {
-			fmt.Printf("[image] preload Docker-образов: %d\n", len(cfg.Docker.Preload))
+			fmt.Printf("[image] Docker images to preload: %d\n", len(cfg.Docker.Preload))
 		}
 		entries, err := preparePreloadArchives(ctx, cfg, nil, refreshPreloads)
 		if err != nil {
@@ -236,22 +236,22 @@ func BuildImage(ctx context.Context, cfg *config.Config, opencodeBin, binarySHA 
 	for _, layerPath := range layerPaths {
 		info, statErr := os.Stat(layerPath)
 		if statErr != nil || info.IsDir() || info.Size() == 0 {
-			return config.Errorf("builder microVM создал пустой rootfs-слой: %s", layerPath)
+			return config.Errorf("builder microVM produced an empty rootfs layer: %s", layerPath)
 		}
 		rootfsTotal += uint64(info.Size())
 	}
-	fmt.Printf("[image] rootfs: %d слоёв, %.1f MiB\n", len(layerPaths), float64(rootfsTotal)/(1024*1024))
+	fmt.Printf("[image] rootfs: %d layers, %.1f MiB\n", len(layerPaths), float64(rootfsTotal)/(1024*1024))
 	if free, freeErr := fsutil.FreeBytes(tmp); freeErr == nil {
 		need := rootfsTotal + 128<<20
 		if free < need {
 			return config.Errorf(
-				"недостаточно места для сборки образа в %s: свободно %.1f GiB, нужно минимум %.1f GiB (rootfs %.1f GiB + запас). Освободи место или задай OCJAIL_CACHE_DIR на диск побольше",
+				"insufficient space in %s: %.1f GiB free, need at least %.1f GiB (%.1f GiB rootfs plus headroom). Free space or move OCJAIL_CACHE_DIR to a larger disk",
 				tmp, float64(free)/(1<<30), float64(need)/(1<<30), float64(rootfsTotal)/(1<<30),
 			)
 		}
 	}
 
-	fmt.Println("[image] сборка OCI-образа из rootfs...")
+	fmt.Println("[image] assembling OCI image from rootfs...")
 	guestEnv := []string{
 		"NODE_EXTRA_CA_CERTS=" + config.GuestCAPath,
 		"OPENCODE_DISABLE_AUTOUPDATE=1",
@@ -259,18 +259,18 @@ func BuildImage(ctx context.Context, cfg *config.Config, opencodeBin, binarySHA 
 	}
 	finalImg, err := registry.AssembleImageLayers(localBase, layerPaths, guestEnv, config.GuestProjectDir)
 	if err != nil {
-		return config.Errorf("не удалось собрать образ: %v", err)
+		return config.Errorf("cannot assemble image: %v", err)
 	}
 	tagRef, err := registry.ParseRef(cfg.Sandbox.Image)
 	if err != nil {
 		return config.Errorf("%v", err)
 	}
 	finalArchive := filepath.Join(tmp, "ocjail-image.tar")
-	fmt.Println("[image] запись docker-archive tar...")
+	fmt.Println("[image] writing Docker archive...")
 	if err := registry.WriteDockerArchiveWithProgress(
 		tagRef, finalImg, finalArchive, newProgressPrinter(os.Stdout, "image", "image "+cfg.Sandbox.Image).Update,
 	); err != nil {
-		return config.Errorf("не удалось записать архив образа: %v", err)
+		return config.Errorf("cannot write image archive: %v", err)
 	}
 
 	// Free the temporary rootfs archives before importing the final image:
@@ -284,10 +284,10 @@ func BuildImage(ctx context.Context, cfg *config.Config, opencodeBin, binarySHA 
 	// depend on any cache entry created for the builder.
 	removeBuilderBase()
 
-	fmt.Println("[image] Image.load в microsandbox")
+	fmt.Println("[image] importing image into microsandbox")
 	handles, err = microsandbox.Image.Load(ctx, finalArchive, cfg.Sandbox.Image)
 	if err != nil {
-		return config.Errorf("Image.load не смог импортировать образ: %v", err)
+		return config.Errorf("cannot import image: %v", err)
 	}
 	refs := make([]string, 0, len(handles))
 	for _, handle := range handles {
@@ -302,6 +302,6 @@ func BuildImage(ctx context.Context, cfg *config.Config, opencodeBin, binarySHA 
 			return err
 		}
 	}
-	fmt.Printf("[image] загружено: %s\n", display)
+	fmt.Printf("[image] loaded: %s\n", display)
 	return nil
 }

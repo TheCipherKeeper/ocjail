@@ -39,7 +39,7 @@ func parseExtraAllow(raw any) ([]HostPort, error) {
 	}
 	items, ok := sliceValues(raw)
 	if !ok {
-		return nil, Errorf("network.extra_allow должен быть списком строк 'IP:PORT', 'domain:PORT' или '*.domain:PORT'")
+		return nil, Errorf("network.extra_allow must list 'IP:PORT', 'domain:PORT' or '*.domain:PORT' strings")
 	}
 	result := make([]HostPort, 0, len(items))
 	seen := make(map[HostPort]struct{}, len(items))
@@ -54,7 +54,7 @@ func parseExtraAllow(raw any) ([]HostPort, error) {
 		s, ok := item.(string)
 		if !ok || !strings.Contains(s, ":") {
 			return nil, Errorf(
-				"network.extra_allow[%d]: ожидается 'IP:PORT', 'domain:PORT' или '*.domain:PORT' (сейчас %v)",
+				"network.extra_allow[%d]: expected 'IP:PORT', 'domain:PORT' or '*.domain:PORT', got %v",
 				index, item,
 			)
 		}
@@ -63,16 +63,16 @@ func parseExtraAllow(raw any) ([]HostPort, error) {
 		host, portText := s[:idx], s[idx+1:]
 		port, err := strconv.Atoi(portText)
 		if err != nil {
-			return nil, Errorf("network.extra_allow[%d]: некорректный порт %q", index, portText)
+			return nil, Errorf("network.extra_allow[%d]: invalid port %q", index, portText)
 		}
 		if port < 1 || port > 65535 {
-			return nil, Errorf("network.extra_allow[%d]: порт вне диапазона: %d", index, port)
+			return nil, Errorf("network.extra_allow[%d]: port out of range: %d", index, port)
 		}
 		if strings.HasPrefix(host, "*.") {
 			suffix := strings.ToLower(host[2:])
 			if !IsValidDomain(suffix, 2) {
 				return nil, Errorf(
-					"network.extra_allow[%d]: некорректный домен-суффикс %q (нужно минимум 2 метки, например '*.example.com:443')",
+					"network.extra_allow[%d]: invalid domain suffix %q (use at least two labels, e.g. '*.example.com:443')",
 					index, host,
 				)
 			}
@@ -85,7 +85,7 @@ func parseExtraAllow(raw any) ([]HostPort, error) {
 		}
 		domain := strings.ToLower(host)
 		if !IsValidDomain(domain, 1) {
-			return nil, Errorf("network.extra_allow[%d]: нужен IPv4, домен или '*.домен' (%q)", index, host)
+			return nil, Errorf("network.extra_allow[%d]: expected IPv4, a domain or '*.domain', got %q", index, host)
 		}
 		add(HostPort{Host: domain, Port: port})
 	}

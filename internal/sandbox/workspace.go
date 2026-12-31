@@ -52,7 +52,7 @@ func (s *Session) copyWorkspace(ctx context.Context) (*config.Config, error) {
 		cfg.Mounts[i].Readonly = false
 		return &cfg, nil
 	}
-	return nil, config.Errorf("нет /workspace для копирования")
+	return nil, config.Errorf("no /workspace mount to copy")
 }
 
 func workspaceIndex(ctx context.Context, root, dst string) (map[string]string, error) {
@@ -66,7 +66,7 @@ func workspaceIndex(ctx context.Context, root, dst string) (map[string]string, e
 		}
 		if path == root {
 			if !d.IsDir() {
-				return config.Errorf("ожидается каталог %s", root)
+				return config.Errorf("expected a directory at %s", root)
 			}
 			return nil
 		}
@@ -92,7 +92,7 @@ func workspaceIndex(ctx context.Context, root, dst string) (map[string]string, e
 			return err
 		}
 		if !info.Mode().IsRegular() {
-			return config.Errorf("workspace_copy: неподдерживаемый тип файла %s", rel)
+			return config.Errorf("workspace_copy: unsupported file type %s", rel)
 		}
 		in, err := os.Open(path)
 		if err != nil {
@@ -127,7 +127,7 @@ func workspaceIndex(ctx context.Context, root, dst string) (map[string]string, e
 func (s *Session) workspaceDiff(w io.Writer) error {
 	expected := filepath.Join(config.CacheDir(), "workspaces", s.cfg.ProjectID(), s.ID)
 	if s.model.EndedAt == "" || s.model.Workspace != expected {
-		return config.Errorf("требуется завершённая сессия workspace_copy с тем же каталогом кэша")
+		return config.Errorf("expected a completed workspace_copy session with the same cache directory")
 	}
 	raw, err := os.ReadFile(filepath.Join(s.Dir, "baseline.json"))
 	if err != nil {

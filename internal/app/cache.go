@@ -30,7 +30,7 @@ func CacheReport(prune, dry bool) (map[string]any, error) {
 			continue
 		}
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return nil, config.Errorf("некорректный каталог кэша %s", dir)
+			return nil, config.Errorf("invalid cache directory %s", dir)
 		}
 		var size int64
 		err = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {

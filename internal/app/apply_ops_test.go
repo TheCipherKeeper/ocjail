@@ -149,7 +149,7 @@ func TestEnsureSessionsDirRejectsSymlink(t *testing.T) {
 	if err := os.Symlink(target, cfg.Sandbox.SessionsDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := EnsureSessionsDir(cfg); err == nil || !strings.Contains(err.Error(), "обычным каталогом") {
+	if err := EnsureSessionsDir(cfg); err == nil || !strings.Contains(err.Error(), "regular directory") {
 		t.Fatalf("symlinked sessions dir must be rejected, got %v", err)
 	}
 }
@@ -284,7 +284,7 @@ func TestPreparePreloadArchivesSymlinkAndEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("OCJAIL_CACHE_DIR", filepath.Join(root, "cache"))
-	if _, err := preparePreloadArchives(context.Background(), cfg, pull, false); err == nil || !strings.Contains(err.Error(), "обычным каталогом") {
+	if _, err := preparePreloadArchives(context.Background(), cfg, pull, false); err == nil || !strings.Contains(err.Error(), "regular directory") {
 		t.Fatalf("symlinked preload cache must be rejected, got %v", err)
 	}
 	if entries, _ := os.ReadDir(target); len(entries) != 0 {
@@ -418,8 +418,8 @@ func TestDownloadOpenCode(t *testing.T) {
 	}{
 		"bad":             {"/bad", ""},
 		"redirect-http":   {"/redirect-http", ""},
-		"wrong-arch-elf":  {"/wrong-arch", "архитектур"},
-		"wrong-arch-tar":  {"/wrong-arch.tar.gz", "архитектур"},
+		"wrong-arch-elf":  {"/wrong-arch", "architecture"},
+		"wrong-arch-tar":  {"/wrong-arch.tar.gz", "architecture"},
 		"not-elf-archive": {"/not-elf.tar.gz", "ELF"},
 	} {
 		t.Run("reject-"+name, func(t *testing.T) {
@@ -514,7 +514,7 @@ func TestDownloadOpenCodeRejectsSymlinkedCacheDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := newOpenCodeHTTPClient(srv.Client().Transport)
-	if _, err := downloadOpenCodeWithClient(context.Background(), srv.URL+"/opencode", link, client); err == nil || !strings.Contains(err.Error(), "обычным каталогом") {
+	if _, err := downloadOpenCodeWithClient(context.Background(), srv.URL+"/opencode", link, client); err == nil || !strings.Contains(err.Error(), "regular directory") {
 		t.Fatalf("symlinked cache dir must be rejected, got %v", err)
 	}
 	if entries, _ := os.ReadDir(target); len(entries) != 0 {
@@ -557,7 +557,7 @@ func TestFindOpenCodeBinaryLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.OpenCode.Binary = wrongArch
-	if _, _, err := FindOpenCodeBinary(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "архитектур") {
+	if _, _, err := FindOpenCodeBinary(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "architecture") {
 		t.Errorf("expected wrong-arch error, got %v", err)
 	}
 	cfg.OpenCode.Binary = bin

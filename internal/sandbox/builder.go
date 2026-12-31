@@ -88,11 +88,11 @@ type builderExecResult struct {
 
 func builderExecError(result builderExecResult) error {
 	if result.err != nil {
-		return config.Errorf("сборка образа в builder microVM не удалась: %v", result.err)
+		return config.Errorf("image build failed inside the builder microVM: %v", result.err)
 	}
 	if result.code != 0 {
 		return config.Errorf(
-			"сборка образа в builder microVM завершилась с кодом %d; если в логе «No space left on device» — не хватает места на хосте (кэш/сборка: %s, перенести кэш: OCJAIL_CACHE_DIR)",
+			"builder microVM exited with code %d. For disk space errors, check free space in %s or move OCJAIL_CACHE_DIR",
 			result.code, config.CacheDir(),
 		)
 	}
@@ -113,16 +113,16 @@ func RunImageBuilder(
 ) error {
 	name, err := randomNameWithPrefix("ocjail-build-")
 	if err != nil {
-		return config.Errorf("не удалось сгенерировать имя builder microVM: %v", err)
+		return config.Errorf("cannot generate builder microVM name: %v", err)
 	}
 	if err := fsutil.EnsureSubdirectory(config.CacheDir(), 0o700, "builder"); err != nil {
-		return config.Errorf("не удалось подготовить кэш builder %s: %v", config.CacheDir(), err)
+		return config.Errorf("cannot prepare builder cache %s: %v", config.CacheDir(), err)
 	}
 	builderCacheDir := filepath.Join(config.CacheDir(), "builder")
 	if hostPreloadCacheDir == "" {
 		hostPreloadCacheDir = filepath.Join(config.CacheDir(), "preloads")
 		if err := fsutil.EnsureSubdirectory(config.CacheDir(), 0o700, "preloads"); err != nil {
-			return config.Errorf("не удалось подготовить кэш preload-образов %s: %v", config.CacheDir(), err)
+			return config.Errorf("cannot prepare preload cache %s: %v", config.CacheDir(), err)
 		}
 	}
 	cpus, memory, disk := builderResources(cfg)
@@ -171,7 +171,7 @@ func RunImageBuilder(
 	_ = os.Remove(readyMarker)
 	sb, err := microsandbox.CreateSandbox(ctx, name, opts...)
 	if err != nil {
-		return config.Errorf("не удалось создать builder microVM для сборки образа: %v", err)
+		return config.Errorf("cannot create builder microVM: %v", err)
 	}
 	defer cleanupVM(sb)
 
@@ -193,7 +193,7 @@ func RunImageBuilder(
 		case result := <-execDone:
 			return builderExecError(result)
 		case <-ctx.Done():
-			return config.Errorf("сборка образа в builder microVM прервана: %v", ctx.Err())
+			return config.Errorf("builder microVM interrupted: %v", ctx.Err())
 		case <-ticker.C:
 			if _, statErr := os.Stat(setupMarker); statErr != nil {
 				continue
@@ -204,13 +204,13 @@ func RunImageBuilder(
 				}
 			}
 			if writeErr := os.WriteFile(readyMarker, []byte("ready\n"), 0o600); writeErr != nil {
-				return config.Errorf("не удалось сообщить builder microVM о готовности preload-архивов: %v", writeErr)
+				return config.Errorf("cannot signal preload readiness to the builder microVM: %v", writeErr)
 			}
 			select {
 			case result := <-execDone:
 				return builderExecError(result)
 			case <-ctx.Done():
-				return config.Errorf("сборка образа в builder microVM прервана: %v", ctx.Err())
+				return config.Errorf("builder microVM interrupted: %v", ctx.Err())
 			}
 		}
 	}

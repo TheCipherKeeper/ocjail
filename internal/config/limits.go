@@ -33,7 +33,7 @@ func parseLimits(raw map[string]any) (LimitsConfig, error) {
 		n, ok := v.(int64)
 		if !ok || n < 0 || n > MaxLimitsOutputBytes {
 			return LimitsConfig{}, Errorf(
-				"[limits].max_output_bytes должен быть целым в диапазоне 0..%d (0 = без ограничения)",
+				"[limits].max_output_bytes must be an integer from 0 to %d (0 means unlimited)",
 				MaxLimitsOutputBytes,
 			)
 		}
@@ -43,7 +43,7 @@ func parseLimits(raw map[string]any) (LimitsConfig, error) {
 		n, ok := v.(int64)
 		if !ok || n < 0 || n > 65535 {
 			return LimitsConfig{}, Errorf(
-				"[limits].max_tcp_connections должен быть целым в диапазоне 0..65535 (0 = без ограничения)",
+				"[limits].max_tcp_connections must be an integer from 0 to 65535 (0 means unlimited)",
 			)
 		}
 		cfg.MaxTCPConnections = int(n)
@@ -52,7 +52,7 @@ func parseLimits(raw map[string]any) (LimitsConfig, error) {
 		n, ok := v.(int64)
 		if !ok || n < 0 || n > MaxLimitsNetworkMbps {
 			return LimitsConfig{}, Errorf(
-				"[limits].max_network_mbps должен быть целым в диапазоне 0..%d (0 = без ограничения)",
+				"[limits].max_network_mbps must be an integer from 0 to %d (0 means unlimited)",
 				MaxLimitsNetworkMbps,
 			)
 		}
@@ -62,7 +62,7 @@ func parseLimits(raw map[string]any) (LimitsConfig, error) {
 		n, ok := v.(int64)
 		if !ok || n < 0 || n > 100000 {
 			return LimitsConfig{}, Errorf(
-				"[limits].max_audit_logs должен быть целым в диапазоне 0..100000 (0 = хранить все)",
+				"[limits].max_audit_logs must be an integer from 0 to 100000 (0 keeps all logs)",
 			)
 		}
 		cfg.MaxAuditLogs = int(n)
@@ -77,7 +77,7 @@ func ParseDurationSeconds(value any, name string) (int, error) {
 	toSeconds := func(seconds int64) (int, error) {
 		if seconds < 0 || seconds > MaxLimitsDurationSec {
 			return 0, Errorf(
-				"%s должен быть в диапазоне 0..%d секунд (0 = без ограничения)",
+				"%s must be between 0 and %d seconds (0 means unlimited)",
 				name, MaxLimitsDurationSec,
 			)
 		}
@@ -91,23 +91,23 @@ func ParseDurationSeconds(value any, name string) (int, error) {
 	case string:
 		text := strings.TrimSpace(v)
 		if text == "" {
-			return 0, Errorf("%s: пустое значение (пример: '4h', '30m', 0)", name)
+			return 0, Errorf("%s: empty duration (examples: '4h', '30m', 0)", name)
 		}
 		if n, err := strconv.ParseInt(text, 10, 64); err == nil {
 			return toSeconds(n)
 		}
 		d, err := time.ParseDuration(text)
 		if err != nil {
-			return 0, Errorf("%s: не удалось разобрать %q (пример: '4h', '30m', 0)", name, v)
+			return 0, Errorf("%s: invalid duration %q (examples: '4h', '30m', 0)", name, v)
 		}
 		if d < 0 {
-			return 0, Errorf("%s не может быть отрицательным", name)
+			return 0, Errorf("%s cannot be negative", name)
 		}
 		if d%time.Second != 0 {
-			return 0, Errorf("%s должен быть кратен секунде: %q", name, v)
+			return 0, Errorf("%s must use whole seconds: %q", name, v)
 		}
 		return toSeconds(int64(d / time.Second))
 	default:
-		return 0, Errorf("%s: ожидается строка ('4h', '30m') или целое число секунд", name)
+		return 0, Errorf("%s: expected a duration string ('4h', '30m') or an integer number of seconds", name)
 	}
 }

@@ -216,11 +216,11 @@ func (c *Config) CACertPEM() ([]byte, error) {
 		return nil, nil
 	}
 	if c.Endpoint.CACert == "" {
-		return nil, Errorf("[endpoint].ca_cert не задан: укажи путь к PEM-файлу CA")
+		return nil, Errorf("[endpoint].ca_cert must point to a PEM file")
 	}
 	raw, err := os.ReadFile(c.Endpoint.CACert)
 	if err != nil {
-		return nil, Errorf("не удалось прочитать CA-сертификат %s: %v", c.Endpoint.CACert, err)
+		return nil, Errorf("cannot read CA certificate %s: %v", c.Endpoint.CACert, err)
 	}
 	if err := validateCABytes(raw, c.Endpoint.CACert); err != nil {
 		return nil, err

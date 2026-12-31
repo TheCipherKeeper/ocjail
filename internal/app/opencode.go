@@ -28,7 +28,7 @@ import (
 
 const maxOpenCodeDownloadBytes int64 = 512 * 1024 * 1024
 
-var errNotELF = errors.New("файл не является ELF-бинарем")
+var errNotELF = errors.New("file is not an ELF binary")
 
 // FileSHA256 returns the hex SHA-256 of a file.
 func FileSHA256(filePath string) (string, error) {
@@ -76,7 +76,7 @@ func validateOpenCodeELF(filePath string) error {
 	}
 	ef, err := elf.NewFile(f)
 	if err != nil {
-		return fmt.Errorf("%w: повреждён заголовок ELF: %v", errNotELF, err)
+		return fmt.Errorf("%w: invalid ELF header: %v", errNotELF, err)
 	}
 	var wantMachine elf.Machine
 	var wantArch string
@@ -86,19 +86,19 @@ func validateOpenCodeELF(filePath string) error {
 	case "arm64":
 		wantMachine, wantArch = elf.EM_AARCH64, "arm64"
 	default:
-		return fmt.Errorf("неподдерживаемая архитектура хоста %s", runtime.GOARCH)
+		return fmt.Errorf("unsupported host architecture %s", runtime.GOARCH)
 	}
 	if ef.Class != elf.ELFCLASS64 || ef.Data != elf.ELFDATA2LSB || ef.Machine != wantMachine {
 		return fmt.Errorf(
-			"ELF для другой архитектуры: нужен Linux %s (ELF64/LSB), получено %s/%s/%s",
+			"wrong ELF architecture: expected Linux %s (ELF64/LSB), got %s/%s/%s",
 			wantArch, ef.Class, ef.Data, ef.Machine,
 		)
 	}
 	if ef.OSABI != elf.ELFOSABI_NONE && ef.OSABI != elf.ELFOSABI_LINUX {
-		return fmt.Errorf("ELF не для Linux (OSABI %s)", ef.OSABI)
+		return fmt.Errorf("ELF does not target Linux (OSABI %s)", ef.OSABI)
 	}
 	if ef.Type != elf.ET_EXEC && ef.Type != elf.ET_DYN {
-		return fmt.Errorf("ELF не является исполняемым файлом (тип %s)", ef.Type)
+		return fmt.Errorf("ELF is not executable (type %s)", ef.Type)
 	}
 	return nil
 }
@@ -137,10 +137,10 @@ func newOpenCodeHTTPClient(transport http.RoundTripper) *http.Client {
 		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if strings.ToLower(req.URL.Scheme) != "https" {
-				return config.Errorf("скачивание OpenCode отклонено: редирект на небезопасный URL %q", req.URL.String())
+				return config.Errorf("OpenCode download rejected: insecure redirect to %q", req.URL.String())
 			}
 			if len(via) >= 10 {
-				return errors.New("слишком много редиректов")
+				return errors.New("too many redirects")
 			}
 			return nil
 		},
@@ -183,18 +183,18 @@ func downloadOpenCodeWithClient(ctx context.Context, rawURL, cacheDir string, cl
 func downloadChecked(ctx context.Context, rawURL, cacheDir string, client *http.Client, expected string) (string, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil || strings.ToLower(parsed.Scheme) != "https" {
-		return "", config.Errorf("скачивание OpenCode разрешено только по https://: %q", rawURL)
+		return "", config.Errorf("OpenCode downloads require HTTPS: %q", rawURL)
 	}
 	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
-		return "", config.Errorf("не удалось создать кэш OpenCode %s: %v", cacheDir, err)
+		return "", config.Errorf("cannot create OpenCode cache %s: %v", cacheDir, err)
 	}
 	if info, err := os.Lstat(cacheDir); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return "", config.Errorf("кэш OpenCode %s не является обычным каталогом", cacheDir)
+		return "", config.Errorf("OpenCode cache %s must be a regular directory", cacheDir)
 	}
 	_ = os.Chmod(cacheDir, 0o700)
 	target := filepath.Join(cacheDir, "opencode")
 
-	fmt.Printf("[opencode] скачивание с %s\n", parsed.Host)
+	fmt.Printf("[opencode] downloading from %s\n", parsed.Host)
 	err = func() error {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if err != nil {
@@ -207,7 +207,7 @@ func downloadChecked(ctx context.Context, rawURL, cacheDir string, client *http.
 		}
 		defer resp.Body.Close()
 		if resp.Request != nil && resp.Request.URL != nil && strings.ToLower(resp.Request.URL.Scheme) != "https" {
-			return config.Errorf("скачивание OpenCode отклонено: редирект на небезопасный URL %q", resp.Request.URL.String())
+			return config.Errorf("OpenCode download rejected: insecure redirect to %q", resp.Request.URL.String())
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return fmt.Errorf("HTTP %s", resp.Status)
@@ -244,7 +244,7 @@ func downloadChecked(ctx context.Context, rawURL, cacheDir string, client *http.
 		}
 		if written > maxOpenCodeDownloadBytes {
 			return config.Errorf(
-				"скачивание OpenCode отклонено: файл больше %d MiB", maxOpenCodeDownloadBytes/(1024*1024),
+				"OpenCode download exceeds %d MiB", maxOpenCodeDownloadBytes/(1024*1024),
 			)
 		}
 		candidate := tmp
@@ -254,12 +254,12 @@ func downloadChecked(ctx context.Context, rawURL, cacheDir string, client *http.
 				return err
 			}
 			if !extracted {
-				return config.Errorf("по %s скачан не ELF-бинарь и не архив с файлом opencode", rawURL)
+				return config.Errorf("download from %s contains neither an ELF binary nor an archive with opencode", rawURL)
 			}
 			candidate = staged
 		}
 		if err := validateOpenCodeELF(candidate); err != nil {
-			return config.Errorf("скачанный OpenCode не подходит для гостевой microVM: %v", err)
+			return config.Errorf("downloaded OpenCode is incompatible with the guest: %v", err)
 		}
 		if expected != "" {
 			actual, err := FileSHA256(candidate)
@@ -267,7 +267,7 @@ func downloadChecked(ctx context.Context, rawURL, cacheDir string, client *http.
 				return err
 			}
 			if actual != expected {
-				return config.Errorf("SHA-256 OpenCode не совпадает, кэш сохранён")
+				return config.Errorf("OpenCode SHA-256 mismatch, previous cache preserved")
 			}
 		}
 		if err := os.Chmod(candidate, 0o755); err != nil {
@@ -279,10 +279,10 @@ func downloadChecked(ctx context.Context, rawURL, cacheDir string, client *http.
 		if config.AsUserError(err) {
 			return "", err
 		}
-		return "", config.Errorf("не удалось скачать OpenCode по %s: %v", rawURL, err)
+		return "", config.Errorf("cannot download OpenCode from %s: %v", rawURL, err)
 	}
 	_ = os.Chmod(target, 0o755)
-	fmt.Printf("[opencode] сохранено: %s\n", target)
+	fmt.Printf("[opencode] saved: %s\n", target)
 	return target, nil
 }
 
@@ -406,7 +406,7 @@ func writeLimitedFile(reader io.Reader, target string, mode os.FileMode) error {
 	if written > maxOpenCodeDownloadBytes {
 		_ = os.Remove(partial)
 		return config.Errorf(
-			"распаковка OpenCode отклонена: файл больше %d MiB", maxOpenCodeDownloadBytes/(1024*1024),
+			"extracted OpenCode exceeds %d MiB", maxOpenCodeDownloadBytes/(1024*1024),
 		)
 	}
 	if err := os.Rename(partial, target); err != nil {
@@ -434,7 +434,7 @@ func findOpenCodeBinary(ctx context.Context, cfg *config.Config, refresh bool) (
 	case cfg.OpenCode.BinaryURL != "":
 		key := binaryCacheKey(cfg.OpenCode.BinaryURL, cfg.OpenCode.BinarySHA256)
 		if err := fsutil.EnsureSubdirectory(config.CacheDir(), 0o700, "opencode", key); err != nil {
-			return "", nil, config.Errorf("не удалось подготовить кэш OpenCode %s: %v", config.CacheDir(), err)
+			return "", nil, config.Errorf("cannot prepare OpenCode cache %s: %v", config.CacheDir(), err)
 		}
 		cacheDir := filepath.Join(config.CacheDir(), "opencode", key)
 		cachePath := filepath.Join(cacheDir, "opencode")
@@ -449,7 +449,7 @@ func findOpenCodeBinary(ctx context.Context, cfg *config.Config, refresh bool) (
 			}
 		}
 		if cacheValid && !refresh {
-			fmt.Printf("[opencode] из кэша: %s\n", cachePath)
+			fmt.Printf("[opencode] cached: %s\n", cachePath)
 			opencodePath = cachePath
 		} else {
 			path, dlErr := downloadChecked(ctx, cfg.OpenCode.BinaryURL, cacheDir, newOpenCodeHTTPClient(nil), cfg.OpenCode.BinarySHA256)
@@ -462,7 +462,7 @@ func findOpenCodeBinary(ctx context.Context, cfg *config.Config, refresh bool) (
 		opencodePath = cfg.OpenCode.Binary
 		if !isExecutableFile(opencodePath) {
 			return "", nil, config.Errorf(
-				"[opencode].binary не найден или не исполняется: %s\n  Укажи локальный ELF-бинарь или https:// URL standalone-архива OpenCode.",
+				"[opencode].binary missing or not executable: %s\n  Specify a local Linux ELF file or an HTTPS URL for a standalone OpenCode archive.",
 				opencodePath,
 			)
 		}
@@ -478,7 +478,7 @@ func findOpenCodeBinary(ctx context.Context, cfg *config.Config, refresh bool) (
 		}
 		if candidate == "" {
 			return "", nil, config.Errorf(
-				"opencode не найден. Установи standalone OpenCode:\n  curl -fsSL https://opencode.ai/v2/install | bash\nили укажи путь/URL в [opencode].binary.",
+				"opencode not found. Install standalone OpenCode or set [opencode].binary to a path or HTTPS URL.",
 			)
 		}
 		abs, absErr := filepath.Abs(candidate)
@@ -493,20 +493,20 @@ func findOpenCodeBinary(ctx context.Context, cfg *config.Config, refresh bool) (
 	if err = validateOpenCodeELF(opencodePath); err != nil {
 		if errors.Is(err, errNotELF) {
 			return "", nil, config.Errorf(
-				"OpenCode должен быть Linux ELF-бинарем для гостевой microVM: %s\n  На Linux подойдёт официальный install-скрипт; на macOS/Windows укажи в [opencode].binary\n  https:// URL Linux-архива под архитектуру гостя (arm64 для Apple Silicon, x64 для Windows x64).",
+				"OpenCode must be a Linux ELF file for the guest: %s\n  On macOS and Windows, set [opencode].binary to the HTTPS URL of a Linux archive for the guest architecture (arm64 on Apple Silicon, x64 on Windows x64).",
 				opencodePath,
 			)
 		}
-		return "", nil, config.Errorf("OpenCode не подходит для гостевой microVM (%s): %v", opencodePath, err)
+		return "", nil, config.Errorf("OpenCode is incompatible with the guest (%s): %v", opencodePath, err)
 	}
 	if cfg.OpenCode.BinarySHA256 != "" {
 		actual, shaErr := FileSHA256(opencodePath)
 		if shaErr != nil {
-			return "", nil, config.Errorf("не удалось вычислить SHA-256 OpenCode: %v", shaErr)
+			return "", nil, config.Errorf("cannot compute OpenCode SHA-256: %v", shaErr)
 		}
 		if strings.ToLower(actual) != cfg.OpenCode.BinarySHA256 {
 			return "", nil, config.Errorf(
-				"SHA-256 OpenCode не совпадает с [opencode].binary_sha256: ожидался %s, получен %s",
+				"OpenCode SHA-256 does not match [opencode].binary_sha256: expected %s, got %s",
 				cfg.OpenCode.BinarySHA256, actual,
 			)
 		}
