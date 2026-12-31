@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+bash scripts/build.sh
 unformatted="$(gofmt -l cmd internal)"
 if [ -n "$unformatted" ]; then
   echo "gofmt is required for:" >&2

@@ -269,7 +269,7 @@ func LoadConfig(configPath string) (*Config, error) {
 	if data == nil {
 		return nil, Errorf("%s: ожидается TOML-таблица", abs)
 	}
-	if err := checkKeys(data, []string{"sessions", "opencode", "endpoint", "image", "sandbox", "network", "proxy", "limits", "docker", "mounts"}, abs); err != nil {
+	if err := checkKeys(data, []string{"security", "sessions", "opencode", "endpoint", "image", "sandbox", "network", "proxy", "limits", "docker", "mounts"}, abs); err != nil {
 		return nil, err
 	}
 	baseDir := filepath.Dir(abs)
@@ -384,8 +384,19 @@ func LoadConfig(configPath string) (*Config, error) {
 	for _, pkg := range aptPackages {
 		aptSet[pkg] = struct{}{}
 	}
+	dockerRaw, err := tableSection(data, "docker", false)
+	if err != nil {
+		return nil, err
+	}
+	dockerEnabled, ok := defaultValue(dockerRaw, "enabled", true).(bool)
+	if !ok {
+		return nil, Errorf("[docker].enabled должен быть true или false")
+	}
 	var missingRequired []string
 	for _, pkg := range RequiredAptPackages {
+		if !dockerEnabled && pkg == "docker.io" {
+			continue
+		}
 		if _, ok := aptSet[pkg]; !ok {
 			missingRequired = append(missingRequired, pkg)
 		}
@@ -440,7 +451,7 @@ func LoadConfig(configPath string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	imageTag := DefaultSandboxImage
+	imageTag := projectImagePrefix(abs, sessionsPath) + "initial"
 
 	// [opencode]
 	opencodeRaw, err := tableSection(data, "opencode", false)
@@ -557,11 +568,7 @@ func LoadConfig(configPath string) (*Config, error) {
 	}
 
 	// [docker]
-	dockerRaw, err := tableSection(data, "docker", false)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkKeys(dockerRaw, []string{"preload"}, "[docker]"); err != nil {
+	if err := checkKeys(dockerRaw, []string{"enabled", "preload"}, "[docker]"); err != nil {
 		return nil, err
 	}
 	var preload []string
@@ -582,11 +589,21 @@ func LoadConfig(configPath string) (*Config, error) {
 			}
 		}
 	}
-	docker := DockerConfig{Preload: preload}
+	if !dockerEnabled && len(preload) > 0 {
+		return nil, Errorf("[docker].preload должен быть пустым при enabled = false")
+	}
+	docker := DockerConfig{Disabled: !dockerEnabled, Preload: preload}
 
 	mounts, err := parseMounts(data["mounts"], baseDir)
 	if err != nil {
 		return nil, err
+	}
+	security, err := parseSecurity(data)
+	if err != nil {
+		return nil, err
+	}
+	if security.Profile != "custom" {
+		proxy.Enabled = true
 	}
 	if endpoint.Scheme == "https" && !isIPv4(endpoint.Host) && !proxy.Enabled && network.Strict {
 		return nil, Errorf(
@@ -621,7 +638,8 @@ func LoadConfig(configPath string) (*Config, error) {
 	}
 
 	sum := sha256.Sum256(rawBytes)
-	return &Config{
+	cfg := &Config{
+		Security:  security,
 		Source:    abs,
 		RawSHA256: hex.EncodeToString(sum[:]),
 		Endpoint:  endpoint,
@@ -639,7 +657,11 @@ func LoadConfig(configPath string) (*Config, error) {
 		},
 		OpenCode: opencode,
 		Mounts:   mounts,
-	}, nil
+	}
+	if err := cfg.validateSecurity(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
 }
 
 func defaultValue(table map[string]any, key string, fallback any) any {

@@ -37,12 +37,12 @@ func CheckVirtualization() error {
 				"microsandbox==0.8.5 поддерживает macOS только на Apple Silicon (arm64, macOS 14+).",
 			)
 		}
-		return nil
+		return checkNativeHypervisor()
 	case "windows":
 		if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
 			return config.Errorf("microsandbox==0.8.5 поддерживает Windows x64/arm64.")
 		}
-		return nil
+		return checkNativeHypervisor()
 	default:
 		return config.Errorf(
 			"платформа %q не поддерживается: нужна Linux (KVM), macOS 14+ arm64 или Windows x64/arm64.",

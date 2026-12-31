@@ -18,7 +18,7 @@ import (
 )
 
 // Version is the ocjail-go release version (overridable with -ldflags "-X main.Version=...").
-var Version = "0.17.4"
+var Version = "1.0.0-alpha.1"
 
 func helpText(version string) string {
 	return fmt.Sprintf(`ocjail %s (Go) — OpenCode в microVM (microsandbox), декларативно через ./%s
@@ -29,7 +29,18 @@ func helpText(version string) string {
   ocjail models               opencode models
 
 Управление конфигурацией:
-  ocjail apply [--rebuild] [--refresh-images]
+  ocjail init                 новый шаблон без перезаписи
+  ocjail trust                подтвердить проверенный конфиг, CA и пути
+  ocjail validate [--json]    проверить конфиг и локальные зависимости
+  ocjail plan [--json]        локальные изменения без запуска VM
+  ocjail status [--json]      локальное состояние проекта
+  ocjail doctor --host [--json] проверить гипервизор без конфига
+  ocjail update [--base] [--images] [--opencode]  обновить компоненты
+  ocjail cache list [--json] | cache prune [--dry-run]
+  ocjail sessions | logs ID | stop ID | repair | diff ID
+  ocjail -- ARG...            передать аргументы напрямую OpenCode
+  ocjail rollback             переключить образ на предыдущую сборку
+  ocjail apply [--rebuild] [--refresh-images] [--write-lock | --locked]
                                  применить ./%s: собрать образ из [image]
                                  (apt_packages/uv_packages/pnpm_packages; uv,
                                  Node.js LTS, pnpm, glab и preload-образы запекаются в образ)
@@ -40,7 +51,7 @@ func helpText(version string) string {
 Docker/Podman на хосте не нужны: образ собирается во временной builder microVM,
 preload-образы тянутся через go-containerregistry.
 Auth-прокси (ключи на хосте, сессионные токены в VM) включается любой настройкой
-в секции [proxy]; отсутствующая или пустая [proxy] = прямой режим.
+в секции [proxy] или профилем standard/strict.
 Лимиты: [limits] (max_duration, max_output_bytes, max_tcp_connections, max_network_mbps,
 max_audit_logs) и лимиты [proxy].
 Каталоги хоста монтируются только явными [[mounts]]; OpenCode config_dir из [opencode]
@@ -105,9 +116,12 @@ func (r *runner) cmdApply(args []string) int {
 	fs := flag.NewFlagSet("ocjail apply", flag.ContinueOnError)
 	fs.SetOutput(r.stderr)
 	rebuild := fs.Bool("rebuild", false, "пересобрать OCI-образ принудительно")
+	locked := fs.Bool("locked", false, "применить проверенный архив из ocjail.lock")
+	writeLock := fs.Bool("write-lock", false, "создать архив и ocjail.lock")
+	dryRun := fs.Bool("dry-run", false, "показать локальный план без изменений")
 	refreshImages := fs.Bool("refresh-images", false, "заново скачать на хост и сохранить образы из [docker].preload")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "usage: ocjail apply [--rebuild] [--refresh-images]\n")
+		fmt.Fprintf(fs.Output(), "usage: ocjail apply [--rebuild] [--refresh-images] [--locked | --write-lock] [--dry-run]\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -120,12 +134,32 @@ func (r *runner) cmdApply(args []string) int {
 		fmt.Fprintf(r.stderr, "ocjail apply: лишние аргументы: %v\n", fs.Args())
 		return 2
 	}
+	if *locked && (*writeLock || *rebuild || *refreshImages) {
+		fmt.Fprintln(r.stderr, "--locked несовместим с пересборкой или обновлением")
+		return 2
+	}
 	cfg, err := r.loadConfig()
 	if err != nil {
 		return r.reportError(err)
 	}
+	if *dryRun {
+		if *locked || *writeLock || *rebuild || *refreshImages {
+			fmt.Fprintln(r.stderr, "--dry-run используется отдельно")
+			return 2
+		}
+		data, err := app.Inspect(cfg)
+		if err != nil {
+			return r.reportError(err)
+		}
+		return r.report(data, false)
+	}
 	ctx, cancel := withSignals()
 	defer cancel()
+	if *locked || *writeLock {
+		return r.reportError(app.Apply(ctx, cfg, app.ApplyOptions{
+			Locked: *locked, WriteLock: *writeLock, Rebuild: *rebuild, RefreshImages: *refreshImages,
+		}))
+	}
 	return r.reportError(r.applyConfig(ctx, cfg, *rebuild, *refreshImages))
 }
 
@@ -205,9 +239,39 @@ func (r *runner) run(raw []string) int {
 		case "-V", "--version", "version":
 			fmt.Fprintf(r.stdout, "ocjail %s\n", Version)
 			return 0
+		case "--":
+			return r.cmdRun(raw[1:])
+		case "sessions", "logs", "stop", "repair", "diff":
+			return r.cmdSession(raw[0], raw[1:])
+		case "cache":
+			return r.cmdCache(raw[1:])
+		case "update":
+			return r.cmdUpdate(raw[1:])
+		case "trust":
+			if ok, code := r.noArgCommand("trust", raw[1:]); !ok {
+				return code
+			}
+			cfg, err := r.loadConfig()
+			if err != nil {
+				return r.reportError(err)
+			}
+			if err := cfg.Trust(); err != nil {
+				return r.reportError(err)
+			}
+			fmt.Fprintln(r.stdout, "Подтверждён конфиг", cfg.Source, cfg.RawSHA256)
+			return 0
+		case "init":
+			return r.cmdInit(raw[1:])
+		case "validate", "plan", "status":
+			return r.cmdInspect(raw[0], raw[1:])
+		case "rollback":
+			return r.cmdRollback(raw[1:])
 		case "apply":
 			return r.cmdApply(raw[1:])
 		case "doctor":
+			if len(raw) > 1 && raw[1] == "--host" {
+				return r.cmdInspect("doctor --host", raw[2:])
+			}
 			return r.cmdDoctor(raw[1:])
 		case "uninstall":
 			return r.cmdUninstall(raw[1:])

@@ -97,7 +97,7 @@ func rootfsLayerPaths(buildDir string) ([]string, error) {
 //  3. installs declared apt/pip packages and exports the rootfs as tar.gz;
 //  4. appends the rootfs layer to the base image with go-containerregistry and
 //     loads the resulting docker-archive into microsandbox via Image.Load.
-func BuildImage(ctx context.Context, cfg *config.Config, opencodeBin string, guestBin []byte, script string, refreshPreloads bool) error {
+func BuildImage(ctx context.Context, cfg *config.Config, opencodeBin, binarySHA string, guestBin []byte, script string, refreshPreloads, refreshBase bool, archive func(string) error) error {
 	platform := registry.DefaultPlatform()
 	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
 		return config.Errorf("неподдерживаемая архитектура для сборки образа: %s", runtime.GOARCH)
@@ -113,7 +113,13 @@ func BuildImage(ctx context.Context, cfg *config.Config, opencodeBin string, gue
 		return config.Errorf("не удалось создать временный каталог сборки: %v", err)
 	}
 	defer os.RemoveAll(tmp)
+	if err := os.WriteFile(filepath.Join(tmp, ".ocjail-build"), []byte("1\n"), 0o600); err != nil {
+		return err
+	}
 	if free, freeErr := fsutil.FreeBytes(tmp); freeErr == nil {
+		if free < 512<<20 {
+			return config.Errorf("для начала сборки в %s требуется минимум 512 MiB свободного места", tmp)
+		}
 		fmt.Printf("[image] временный каталог сборки: %s (свободно %.1f GiB)\n", tmp, float64(free)/(1<<30))
 	}
 
@@ -123,6 +129,9 @@ func BuildImage(ctx context.Context, cfg *config.Config, opencodeBin string, gue
 	}
 	if err := copyFile(opencodeBin, filepath.Join(buildDir, "opencode"), 0o755); err != nil {
 		return config.Errorf("не удалось скопировать OpenCode в контекст сборки: %v", err)
+	}
+	if copied, err := FileSHA256(filepath.Join(buildDir, "opencode")); err != nil || copied != binarySHA {
+		return config.Errorf("OpenCode изменился во время копирования")
 	}
 	guestPath := filepath.Join(buildDir, "ocjail-guest")
 	if err := os.WriteFile(guestPath, guestBin, 0o755); err != nil {
@@ -135,7 +144,7 @@ func BuildImage(ctx context.Context, cfg *config.Config, opencodeBin string, gue
 	}
 	baseArchive := filepath.Join(config.CacheDir(), "images", "base-"+platform.Architecture+".tar")
 	var localBase v1.Image
-	if info, statErr := os.Lstat(baseArchive); statErr == nil && info.Mode().IsRegular() &&
+	if info, statErr := os.Lstat(baseArchive); !refreshBase && statErr == nil && info.Mode().IsRegular() &&
 		info.Mode()&os.ModeSymlink == 0 && info.Size() > 0 {
 		if cached, loadErr := registry.LoadDockerArchive(baseArchive); loadErr == nil {
 			if cf, cfErr := cached.ConfigFile(); cfErr == nil && cf.OS == platform.OS && cf.Architecture == platform.Architecture {
@@ -191,14 +200,31 @@ func BuildImage(ctx context.Context, cfg *config.Config, opencodeBin string, gue
 	if err := fsutil.EnsureSubdirectory(config.CacheDir(), 0o700, "preloads"); err != nil {
 		return config.Errorf("не удалось подготовить кэш preload-образов %s: %v", config.CacheDir(), err)
 	}
-	preloadCacheDir := filepath.Join(config.CacheDir(), "preloads")
+	// Mount only this build's selection. Never prune or expose another project's cache.
+	preloadCacheDir := filepath.Join(tmp, "preloads")
+	if err := os.Mkdir(preloadCacheDir, 0o700); err != nil {
+		return err
+	}
 	fmt.Println("[image] сборка в builder microVM (пакеты, инструменты, preload + экспорт rootfs)...")
 	if err := sandbox.RunImageBuilder(ctx, cfg, baseRef, buildDir, script, preloadCacheDir, func(ctx context.Context) error {
 		if len(cfg.Docker.Preload) > 0 {
 			fmt.Printf("[image] preload Docker-образов: %d\n", len(cfg.Docker.Preload))
 		}
-		_, err := preparePreloadArchives(ctx, cfg, nil, refreshPreloads)
-		return err
+		entries, err := preparePreloadArchives(ctx, cfg, nil, refreshPreloads)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			name := filepath.Base(entry.File)
+			src := filepath.Join(config.CacheDir(), "preloads", name)
+			dst := filepath.Join(preloadCacheDir, name)
+			if err := os.Link(src, dst); err != nil {
+				if err := copyFile(src, dst, 0o600); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
@@ -270,6 +296,11 @@ func BuildImage(ctx context.Context, cfg *config.Config, opencodeBin string, gue
 	display := strings.Join(refs, ", ")
 	if display == "" {
 		display = cfg.Sandbox.Image
+	}
+	if archive != nil {
+		if err := archive(finalArchive); err != nil {
+			return err
+		}
 	}
 	fmt.Printf("[image] загружено: %s\n", display)
 	return nil

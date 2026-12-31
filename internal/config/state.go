@@ -5,18 +5,21 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"strings"
 
 	"ocjail/internal/fsutil"
 )
 
 // AppliedMeta is the persisted applied.json payload.
 type AppliedMeta struct {
-	ConfigSHA256       string `json:"config_sha256"`
-	RuntimeFingerprint string `json:"runtime_fingerprint"`
-	OpencodeSHA256     string `json:"opencode_sha256"`
-	ImageSpecSHA256    string `json:"image_spec_sha256"`
-	Image              string `json:"image"`
-	ConfigPath         string `json:"config_path"`
+	Schema             int          `json:"schema"`
+	Previous           *AppliedMeta `json:"previous,omitempty"`
+	ConfigSHA256       string       `json:"config_sha256"`
+	RuntimeFingerprint string       `json:"runtime_fingerprint"`
+	OpencodeSHA256     string       `json:"opencode_sha256"`
+	ImageSpecSHA256    string       `json:"image_spec_sha256"`
+	Image              string       `json:"image"`
+	ConfigPath         string       `json:"config_path"`
 }
 
 // ReadAppliedMeta reads applied.json, returning nil when missing or unreadable.
@@ -26,8 +29,12 @@ func ReadAppliedMeta(cfg *Config) *AppliedMeta {
 		return nil
 	}
 	var meta AppliedMeta
-	if err := json.Unmarshal(raw, &meta); err != nil {
+	if err := json.Unmarshal(raw, &meta); err != nil || meta.Schema != 1 || meta.ConfigPath != cfg.Source || !cfg.OwnsImage(meta.Image) {
 		return nil
+	}
+	if meta.Previous != nil && (meta.Previous.Schema != 1 || meta.Previous.ConfigPath != cfg.Source ||
+		!cfg.OwnsImage(meta.Previous.Image) || meta.Previous.Image == meta.Image) {
+		meta.Previous = nil
 	}
 	return &meta
 }
@@ -117,12 +124,29 @@ func RuntimeFingerprint(cfg *Config) string {
 // WriteAppliedMeta atomically records applied state metadata.
 func WriteAppliedMeta(cfg *Config, opencodeSHA256, imageSpecSHA256 string) error {
 	payload := AppliedMeta{
+		Schema:             1,
 		ConfigSHA256:       cfg.RawSHA256,
 		RuntimeFingerprint: RuntimeFingerprint(cfg),
 		OpencodeSHA256:     opencodeSHA256,
 		ImageSpecSHA256:    imageSpecSHA256,
 		Image:              cfg.Sandbox.Image,
 		ConfigPath:         cfg.Source,
+	}
+	if old := ReadAppliedMeta(cfg); old != nil {
+		if old.Image == payload.Image {
+			payload.Previous = old.Previous
+		} else {
+			old.Previous = nil
+			payload.Previous = old
+		}
+	}
+	return SaveAppliedMeta(cfg, &payload)
+}
+
+// SaveAppliedMeta publishes one generation and its rollback pointer together.
+func SaveAppliedMeta(cfg *Config, payload *AppliedMeta) error {
+	if !cfg.OwnsImage(payload.Image) || payload.ConfigPath != cfg.Source || payload.Schema != 1 {
+		return Errorf("состояние принадлежит другому проекту")
 	}
 	raw, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
@@ -142,7 +166,7 @@ func EnsureApplied(cfg *Config) error {
 	if meta == nil {
 		return Errorf("состояние ещё не применено. Выполни: ocjail apply")
 	}
-	if meta.ConfigSHA256 != cfg.RawSHA256 || meta.Image != cfg.Sandbox.Image {
+	if meta.ConfigSHA256 != cfg.RawSHA256 {
 		return Errorf("конфиг %s изменился после последнего apply. Выполни: ocjail apply", cfg.Source)
 	}
 	if meta.ConfigPath != cfg.Source || meta.RuntimeFingerprint != RuntimeFingerprint(cfg) {
@@ -161,5 +185,40 @@ func EnsureApplied(cfg *Config) error {
 	if err := ValidateHostPaths(cfg); err != nil {
 		return err
 	}
+	cfg.Sandbox.Image = meta.Image
 	return nil
+}
+
+func projectID(source, sessions string) string {
+	sum := sha256.Sum256([]byte(source + "\x00" + sessions))
+	return hex.EncodeToString(sum[:16])
+}
+
+func (c *Config) Lock(shared bool) (*os.File, error) {
+	return fsutil.TryLock(c.Sandbox.SessionsDir, ".project-"+c.ProjectID()+".lock", shared)
+}
+
+func (c *Config) ProjectID() string {
+	return projectID(c.Source, c.Sandbox.SessionsDir)
+}
+
+func projectImagePrefix(source, sessions string) string {
+	return "ocjail:p-" + projectID(source, sessions) + "-"
+}
+
+func (c *Config) ImageTag(generation string) string {
+	return projectImagePrefix(c.Source, c.Sandbox.SessionsDir) + generation
+}
+
+// Never use an arbitrary registry reference from a state file for removal.
+func (c *Config) OwnsImage(ref string) bool {
+	generation, ok := strings.CutPrefix(ref, c.ImageTag(""))
+	if !ok {
+		return false
+	}
+	if generation == "initial" {
+		return true
+	}
+	_, err := hex.DecodeString(generation)
+	return len(generation) == 32 && err == nil
 }

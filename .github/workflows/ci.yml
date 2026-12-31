@@ -1,0 +1,103 @@
+name: CI
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux-amd64
+          - runner: windows-2022
+            target: windows-amd64.exe
+          - runner: macos-15
+            target: darwin-arm64
+          - runner: ubuntu-24.04-arm
+            target: linux-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: true
+      - name: Verify modules
+        run: |
+          go mod download
+          go mod verify
+      - name: Build Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/build.ps1
+      - name: Build Linux or macOS
+        if: runner.os != 'Windows'
+        run: bash scripts/build.sh
+      - name: Vet
+        run: go vet ./...
+      - name: Unit tests
+        run: go test -count=1 -timeout=10m ./...
+      - name: Race detector and coverage
+        if: matrix.target == 'linux-amd64'
+        run: go test -race -count=1 -timeout=15m -coverprofile=coverage.out ./...
+      - name: CLI and version check
+        shell: bash
+        env:
+          BIN: dist/ocjail-${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          test "$("$BIN" --version)" = "ocjail $(cat VERSION)"
+          "$BIN" --help
+          go version -m "$BIN" > "$BIN.modules.txt"
+          git diff --exit-code -- go.mod go.sum
+      - name: Inventory host Go dependencies
+        shell: pwsh
+        run: ./scripts/sbom.ps1 -Binary dist/ocjail-${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ocjail-${{ matrix.target }}
+          path: dist/ocjail-*
+          if-no-files-found: error
+          retention-days: 14
+
+  draft:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ocjail-*
+          merge-multiple: true
+          path: release
+      - name: Attest public release artifacts
+        if: github.event.repository.private == false
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release/ocjail-*
+      - name: Create a draft for manual approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          test "$TAG" = "v$(cat VERSION)"
+          cd release
+          sha256sum ocjail-* > SHA256SUMS
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "ocjail $TAG" --generate-notes ./*

@@ -190,7 +190,7 @@ func TestExampleLoads(t *testing.T) {
 	if len(cfg.Image.AptPackages) == 0 || len(cfg.Image.UVPackages) != 1 || len(cfg.Image.PNPMPackages) != 0 {
 		t.Errorf("packages counts apt=%d uv=%d pnpm=%d", len(cfg.Image.AptPackages), len(cfg.Image.UVPackages), len(cfg.Image.PNPMPackages))
 	}
-	if cfg.Sandbox.CPUs != 4 || cfg.Sandbox.MemoryMiB != 4096 || cfg.Sandbox.RootDiskMiB != 20480 || cfg.Sandbox.Image != "ocjail:local" {
+	if cfg.Sandbox.CPUs != 4 || cfg.Sandbox.MemoryMiB != 4096 || cfg.Sandbox.RootDiskMiB != 20480 || !cfg.OwnsImage(cfg.Sandbox.Image) {
 		t.Errorf("sandbox = %+v", cfg.Sandbox)
 	}
 	if len(cfg.Mounts) != 0 {

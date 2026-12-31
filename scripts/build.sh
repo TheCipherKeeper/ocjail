@@ -15,13 +15,14 @@ if [ -z "${VERSION:-}" ]; then
   if [ -f VERSION ]; then
     VERSION="$(tr -d '\r\n' < VERSION)"
   else
-    VERSION="0.17.4"
+    VERSION="dev"
   fi
 fi
 
 # 1. Guest helpers are always Linux binaries, built statically without cgo.
+mkdir -p internal/assets/guest
 for arch in amd64 arm64; do
-  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w" \
+  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -buildvcs=false -trimpath -ldflags "-s -w" \
     -o "internal/assets/guest/ocjail-guest-linux-$arch" ./cmd/ocjail-guest
 done
 

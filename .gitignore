@@ -1,4 +1,8 @@
 /dist/
+/coverage.out
+/ocjail-source-*.zip
+/ocjail-source-*.sha256
+/ocjail.lock
 /example-run/
 /internal/assets/guest/
 /ocjail.toml

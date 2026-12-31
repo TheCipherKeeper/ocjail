@@ -481,6 +481,12 @@ func TestDownloadOpenCodePreservesCacheOnBadUpdate(t *testing.T) {
 	// A valid update atomically replaces the cached binary.
 	updated := append(append([]byte(nil), good...), []byte("-v2")...)
 	payload = updated
+	if _, err := downloadChecked(context.Background(), srv.URL, cacheDir, client, sha256Hex(good)); err == nil {
+		t.Fatal("expected digest mismatch")
+	}
+	if data, err := os.ReadFile(target); err != nil || !bytes.Equal(data, good) {
+		t.Fatal("failed pin check replaced valid cache")
+	}
 	if _, err := downloadOpenCodeWithClient(context.Background(), srv.URL+"/opencode", cacheDir, client); err != nil {
 		t.Fatalf("valid update: %v", err)
 	}

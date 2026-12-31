@@ -147,11 +147,40 @@ func newOpenCodeHTTPClient(transport http.RoundTripper) *http.Client {
 	}
 }
 
-func downloadOpenCode(ctx context.Context, rawURL, cacheDir string) (string, error) {
-	return downloadOpenCodeWithClient(ctx, rawURL, cacheDir, newOpenCodeHTTPClient(nil))
+// Retry only transient responses to this idempotent HTTPS GET.
+func requestBinary(client *http.Client, req *http.Request) (*http.Response, error) {
+	for attempt := 0; ; attempt++ {
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		switch resp.StatusCode {
+		case 429, 502, 503, 504:
+			if attempt >= 2 {
+				return resp, nil
+			}
+			resp.Body.Close()
+			select {
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			case <-time.After(time.Second << attempt):
+			}
+		default:
+			return resp, nil
+		}
+	}
+}
+
+func binaryCacheKey(rawURL, expected string) string {
+	sum := sha256.Sum256([]byte(runtime.GOARCH + "\x00" + rawURL + "\x00" + expected))
+	return hex.EncodeToString(sum[:])
 }
 
 func downloadOpenCodeWithClient(ctx context.Context, rawURL, cacheDir string, client *http.Client) (string, error) {
+	return downloadChecked(ctx, rawURL, cacheDir, client, "")
+}
+
+func downloadChecked(ctx context.Context, rawURL, cacheDir string, client *http.Client, expected string) (string, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil || strings.ToLower(parsed.Scheme) != "https" {
 		return "", config.Errorf("скачивание OpenCode разрешено только по https://: %q", rawURL)
@@ -165,14 +194,14 @@ func downloadOpenCodeWithClient(ctx context.Context, rawURL, cacheDir string, cl
 	_ = os.Chmod(cacheDir, 0o700)
 	target := filepath.Join(cacheDir, "opencode")
 
-	fmt.Printf("[opencode] скачивание %s\n", rawURL)
+	fmt.Printf("[opencode] скачивание с %s\n", parsed.Host)
 	err = func() error {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if err != nil {
 			return err
 		}
 		req.Header.Set("User-Agent", "ocjail")
-		resp, err := client.Do(req)
+		resp, err := requestBinary(client, req)
 		if err != nil {
 			return err
 		}
@@ -231,6 +260,15 @@ func downloadOpenCodeWithClient(ctx context.Context, rawURL, cacheDir string, cl
 		}
 		if err := validateOpenCodeELF(candidate); err != nil {
 			return config.Errorf("скачанный OpenCode не подходит для гостевой microVM: %v", err)
+		}
+		if expected != "" {
+			actual, err := FileSHA256(candidate)
+			if err != nil {
+				return err
+			}
+			if actual != expected {
+				return config.Errorf("SHA-256 OpenCode не совпадает, кэш сохранён")
+			}
 		}
 		if err := os.Chmod(candidate, 0o755); err != nil {
 			return err
@@ -379,9 +417,12 @@ func writeLimitedFile(reader io.Reader, target string, mode os.FileMode) error {
 }
 
 // FindOpenCodeBinary resolves/downloads the Linux ELF copied into the guest image.
-// For URL downloads it returns a cleanup function; the downloaded binary lives
-// only in a temporary directory and is never persisted in sessions_dir.
+// URL downloads persist under an architecture, URL and digest specific key.
 func FindOpenCodeBinary(ctx context.Context, cfg *config.Config) (opencodePath string, cleanup func(), err error) {
+	return findOpenCodeBinary(ctx, cfg, false)
+}
+
+func findOpenCodeBinary(ctx context.Context, cfg *config.Config, refresh bool) (opencodePath string, cleanup func(), err error) {
 	cleanup = func() {}
 	defer func() {
 		if err != nil && cleanup != nil {
@@ -391,10 +432,11 @@ func FindOpenCodeBinary(ctx context.Context, cfg *config.Config) (opencodePath s
 	}()
 	switch {
 	case cfg.OpenCode.BinaryURL != "":
-		if err := fsutil.EnsureSubdirectory(config.CacheDir(), 0o700, "opencode"); err != nil {
+		key := binaryCacheKey(cfg.OpenCode.BinaryURL, cfg.OpenCode.BinarySHA256)
+		if err := fsutil.EnsureSubdirectory(config.CacheDir(), 0o700, "opencode", key); err != nil {
 			return "", nil, config.Errorf("не удалось подготовить кэш OpenCode %s: %v", config.CacheDir(), err)
 		}
-		cacheDir := filepath.Join(config.CacheDir(), "opencode")
+		cacheDir := filepath.Join(config.CacheDir(), "opencode", key)
 		cachePath := filepath.Join(cacheDir, "opencode")
 		cacheValid := false
 		if info, statErr := os.Lstat(cachePath); statErr == nil && info.Mode().IsRegular() &&
@@ -406,11 +448,11 @@ func FindOpenCodeBinary(ctx context.Context, cfg *config.Config) (opencodePath s
 				}
 			}
 		}
-		if cacheValid {
+		if cacheValid && !refresh {
 			fmt.Printf("[opencode] из кэша: %s\n", cachePath)
 			opencodePath = cachePath
 		} else {
-			path, dlErr := downloadOpenCode(ctx, cfg.OpenCode.BinaryURL, cacheDir)
+			path, dlErr := downloadChecked(ctx, cfg.OpenCode.BinaryURL, cacheDir, newOpenCodeHTTPClient(nil), cfg.OpenCode.BinarySHA256)
 			if dlErr != nil {
 				return "", nil, dlErr
 			}

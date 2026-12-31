@@ -32,6 +32,9 @@ func runPrepare() int {
 		fmt.Fprintf(os.Stderr, "ocjail: %v\n", err)
 		return 1
 	}
+	if os.Getenv("OCJAIL_DISABLE_DOCKER") == "1" {
+		return 0
+	}
 	dockerdPID := 0
 	if !dockerReady() {
 		pid, err := startDockerd()

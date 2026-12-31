@@ -54,7 +54,7 @@ func isTimeoutError(err error) bool {
 	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
-// probeHTTP returns "blocked", "reachable" or "timeout".
+// probeHTTP returns "blocked", "reachable", "unknown" or "timeout".
 // microsandbox answers denied HTTP requests with HTTP 403 JSON
 // {"code":"network_policy_denied",...}; real sites may legitimately return
 // 403/404/406, so inspect status+body. Timeouts are not proof of policy blocking.
@@ -74,7 +74,7 @@ func probeHTTP(rawURL string, timeout time.Duration) string {
 	}
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
-		return "blocked"
+		return "unknown"
 	}
 	req.Header.Set("User-Agent", "ocjail-doctor")
 	resp, err := client.Do(req)
@@ -82,7 +82,7 @@ func probeHTTP(rawURL string, timeout time.Duration) string {
 		if isTimeoutError(err) {
 			return "timeout"
 		}
-		return "blocked"
+		return "unknown"
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
@@ -106,7 +106,7 @@ func checkBlockedGroup(name string, targets []probeTarget, timeout time.Duration
 		switch probeHTTP(target.url, timeout) {
 		case "reachable":
 			reachable = append(reachable, target.label)
-		case "timeout":
+		case "timeout", "unknown":
 			timeouts = append(timeouts, target.label)
 		default:
 			blocked++
@@ -116,7 +116,7 @@ func checkBlockedGroup(name string, targets []probeTarget, timeout time.Duration
 	case len(reachable) > 0:
 		doctorFail(fmt.Sprintf("%s: доступны — %s", name, strings.Join(reachable, ", ")))
 	case len(timeouts) > 0:
-		doctorWarn(fmt.Sprintf("%s: не подтверждено (таймаут) — %s", name, strings.Join(timeouts, ", ")))
+		doctorWarn(fmt.Sprintf("%s: нет подтверждения сетевой политики — %s", name, strings.Join(timeouts, ", ")))
 	default:
 		doctorPass(fmt.Sprintf("%s: заблокированы (%d)", name, blocked))
 	}
@@ -129,6 +129,16 @@ func guestKernelRelease() string {
 		}
 	}
 	return "unknown"
+}
+
+func probeWrite(dir string) error {
+	f, err := os.CreateTemp(dir, ".ocjail-doctor-*")
+	if err != nil {
+		return err
+	}
+	_, writeErr := f.WriteString("ok\n")
+	closeErr := f.Close()
+	return errors.Join(writeErr, closeErr, os.Remove(f.Name()))
 }
 
 func runDoctor() int {
@@ -199,7 +209,9 @@ func runDoctor() int {
 		}
 	}
 
-	if _, _, err := runCommand(10*time.Second, "docker", "info"); err == nil {
+	if os.Getenv("OCJAIL_DISABLE_DOCKER") == "1" {
+		doctorPass("Docker отключён")
+	} else if _, _, err := runCommand(10*time.Second, "docker", "info"); err == nil {
 		ver := "?"
 		if stdout, _, err := runCommand(10*time.Second, "docker", "version", "--format", "{{.Server.Version}}"); err == nil {
 			if v := strings.TrimSpace(string(stdout)); v != "" {
@@ -315,7 +327,7 @@ func runDoctor() int {
 		if dnsErr == nil {
 			doctorFail("DNS работает, хотя доменных правил нет")
 		} else {
-			doctorPass("DNS недоступен")
+			doctorWarn("DNS-запрос не выполнен, причина блокировки не подтверждена")
 		}
 	}
 
@@ -343,11 +355,11 @@ func runDoctor() int {
 	checkBlockedGroup("RU-домены", ruDomains, 4*time.Second)
 	checkBlockedGroup("ENG-домены", engDomains, 4*time.Second)
 
-	probePath := "/workspace/.ocjail-doctor-write-test"
-	if err := os.WriteFile(probePath, []byte("ok\n"), 0o644); err != nil {
-		doctorFail(fmt.Sprintf("/workspace недоступен на запись: %v", err))
+	if os.Getenv("OCJAIL_WORKSPACE_READONLY") == "1" {
+		doctorPass("/workspace настроен только для чтения, запись не проверялась")
+	} else if err := probeWrite("/workspace"); err != nil {
+		doctorFail(fmt.Sprintf("проверка записи /workspace: %v", err))
 	} else {
-		_ = os.Remove(probePath)
 		doctorPass("/workspace доступен на запись")
 	}
 

@@ -8,13 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	microsandbox "github.com/superradcompany/microsandbox/sdk/go"
 
+	"ocjail/internal/assets"
 	"ocjail/internal/config"
+	"ocjail/internal/image"
 )
 
 // RuntimeReady reports whether the msb/libkrunfw runtime pair is installed.
@@ -153,6 +156,9 @@ func guestEnv(cfg *config.Config) map[string]string {
 		"OPENCODE_DISABLE_AUTOUPDATE": "1",
 		"OCJAIL_MODEL_URL":            cfg.Endpoint.URL,
 	}
+	if cfg.Docker.Disabled {
+		env["OCJAIL_DISABLE_DOCKER"] = "1"
+	}
 	if cfg.Endpoint.NeedsCA() {
 		env["NODE_EXTRA_CA_CERTS"] = config.GuestCAPath
 	}
@@ -169,6 +175,10 @@ func randomNameWithPrefix(prefix string) (string, error) {
 
 func randomName() (string, error) {
 	return randomNameWithPrefix("ocjail-")
+}
+
+func setQuota[T ~uint32 | ~uint64 | ~uint | ~int | ~int64](dst *T, value uint32) {
+	*dst = T(value)
 }
 
 func createVM(
@@ -202,9 +212,7 @@ func createVM(
 	for _, mount := range cfg.Mounts {
 		opts := microsandbox.MountOptions{Readonly: mount.Readonly}
 		if !mount.Readonly {
-			// Without this microsandbox applies its 4 GiB default write
-			// quota and guest writes fail with ENOSPC well below host limits.
-			opts.QuotaMiB = mountWriteQuotaMiB
+			setQuota(&opts.QuotaMiB, cfg.Security.MountQuotaMiB)
 		}
 		mounts[mount.Target] = microsandbox.Mount.Bind(mount.Source, opts)
 		// Make sure the guest mountpoint exists even if the image has no such directory.
@@ -249,6 +257,11 @@ func cleanupVM(sb *microsandbox.Sandbox) {
 	_ = sb.Close()
 }
 
+func prepareTimeout(cfg *config.Config) time.Duration {
+	// Guest waits for dockerd and then allows 30 minutes per archive.
+	return 10*time.Minute + time.Duration(len(cfg.Docker.Preload))*30*time.Minute
+}
+
 func prepareVM(ctx context.Context, cfg *config.Config, sb *microsandbox.Sandbox) error {
 	if len(cfg.Docker.Preload) > 0 {
 		fmt.Printf(
@@ -256,7 +269,7 @@ func prepareVM(ctx context.Context, cfg *config.Config, sb *microsandbox.Sandbox
 			len(cfg.Docker.Preload),
 		)
 	}
-	out, err := sb.Exec(ctx, "/usr/local/bin/ocjail-prepare", nil, microsandbox.WithExecTimeout(600*time.Second))
+	out, err := sb.Exec(ctx, "/usr/local/bin/ocjail-prepare", nil, microsandbox.WithExecTimeout(prepareTimeout(cfg)))
 	if err != nil {
 		return config.Errorf("подготовка microVM (dockerd) не удалась: %v", err)
 	}
@@ -281,12 +294,38 @@ func isTerminal(f *os.File) bool {
 	return info.Mode()&os.ModeCharDevice != 0
 }
 
+func checkGeneration(cfg *config.Config) error {
+	if err := config.EnsureApplied(cfg); err != nil {
+		return err
+	}
+	guest, err := assets.GuestBinary(runtime.GOARCH)
+	if err != nil {
+		return err
+	}
+	spec, err := image.ImageSpecSHA256(cfg, guest)
+	if err != nil {
+		return err
+	}
+	if current := config.ReadAppliedMeta(cfg); current == nil || current.ImageSpecSHA256 != spec {
+		return config.Errorf("изменился формат образа или гостевой helper, выполните ocjail apply")
+	}
+	return nil
+}
+
 // RunOpenCode starts an ephemeral microVM and runs OpenCode attached or collected.
 func RunOpenCode(ctx context.Context, cfg *config.Config, opencodeArgs []string) (code int, err error) {
 	if !RuntimeReady() {
 		return 1, config.Errorf("runtime microsandbox не установлен. Выполни: ocjail apply")
 	}
-	if err := config.EnsureApplied(cfg); err != nil {
+	if err := cfg.CheckTrust(); err != nil {
+		return 1, err
+	}
+	lock, err := cfg.Lock(true)
+	if err != nil {
+		return 1, err
+	}
+	defer lock.Close()
+	if err := checkGeneration(cfg); err != nil {
 		return 1, err
 	}
 	hostSession, err := startSession(cfg, "opencode")
@@ -294,6 +333,15 @@ func RunOpenCode(ctx context.Context, cfg *config.Config, opencodeArgs []string)
 		return 1, err
 	}
 	defer func() { hostSession.finish(code, err) }()
+	ctx, stopWatching := hostSession.watchStop(ctx)
+	defer stopWatching()
+	if cfg.Security.WorkspaceCopy {
+		cfg, err = hostSession.copyWorkspace(ctx)
+		if err != nil {
+			return 1, err
+		}
+		fmt.Fprintf(os.Stderr, "[workspace] %s (ocjail diff %s)\n", hostSession.model.Workspace, hostSession.ID)
+	}
 	session, err := prepareSession(cfg, hostSession)
 	if err != nil {
 		return 1, err
@@ -344,7 +392,15 @@ func RunDoctor(ctx context.Context, cfg *config.Config) (code int, err error) {
 	if !RuntimeReady() {
 		return 1, config.Errorf("runtime microsandbox не установлен. Выполни: ocjail apply")
 	}
-	if err := config.EnsureApplied(cfg); err != nil {
+	if err := cfg.CheckTrust(); err != nil {
+		return 1, err
+	}
+	lock, err := cfg.Lock(true)
+	if err != nil {
+		return 1, err
+	}
+	defer lock.Close()
+	if err := checkGeneration(cfg); err != nil {
 		return 1, err
 	}
 	hostSession, err := startSession(cfg, "doctor")
@@ -352,6 +408,8 @@ func RunDoctor(ctx context.Context, cfg *config.Config) (code int, err error) {
 		return 1, err
 	}
 	defer func() { hostSession.finish(code, err) }()
+	ctx, stopWatching := hostSession.watchStop(ctx)
+	defer stopWatching()
 	session, err := prepareSession(cfg, hostSession)
 	if err != nil {
 		return 1, err
@@ -360,6 +418,11 @@ func RunDoctor(ctx context.Context, cfg *config.Config) (code int, err error) {
 	env := session.env
 	hostHome, _ := os.UserHomeDir()
 	env["OCJAIL_HOST_HOME"] = hostHome
+	for _, mount := range cfg.Mounts {
+		if mount.Target == config.GuestProjectDir && mount.Readonly {
+			env["OCJAIL_WORKSPACE_READONLY"] = "1"
+		}
+	}
 	if cfg.Proxy.Enabled || cfg.Network.AllowDNS() || !config.IsIPLiteral(cfg.Endpoint.Host) {
 		env["OCJAIL_ALLOW_DNS"] = "1"
 	} else {

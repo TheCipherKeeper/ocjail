@@ -9,9 +9,15 @@
 # policy are all declared here. The project cwd is NOT mounted automatically.
 # Host directories are shared only via explicit [[mounts]] (read-only by default).
 
+# Legacy example with direct access. For a new project use ocjail init.
+# [security]
+# profile = "standard"     # also requires verified HTTPS and binary_sha256
+# workspace_copy = true    # requires readonly mount at /workspace
+# mount_quota = "4G"       # per writable mount, including the isolated copy
+
 [sessions]
 # REQUIRED: host directory for textual session records and audit logs.
-# Layout: sessions_dir/applied.json, sessions_dir/<id>/session.json,
+# Layout: sessions_dir/applied-<project>.json, sessions_dir/<id>/session.json,
 # <id>/proxy.jsonl (if proxy), <id>/guest/{model-ca.pem,docker-preload.json}.
 # Only UTF-8 text is ever written there: no binaries, images or tarballs.
 sessions_dir = "~/ocjail-sessions"
@@ -24,7 +30,7 @@ sessions_dir = "~/ocjail-sessions"
 #   - a local path: "~/.opencode/bin/opencode" (relative paths resolve from this file);
 #   - an https:// URL to an ELF binary or a .tar.gz/.zip archive containing `opencode`,
 #     e.g. "https://opencode.ai/update/api/latest/cli/opencode/opencode-linux-x64.tar.gz".
-#     Downloaded by `ocjail apply` into a temporary directory and removed after the image is built.
+#     Stored by ocjail apply in a cache keyed by architecture, URL and expected SHA-256.
 #     The file must be a Linux ELF for the guest architecture (amd64/arm64).
 # Empty/omitted = search `opencode` in PATH and ~/.opencode/bin/opencode.
 binary = "~/.opencode/bin/opencode"
@@ -233,6 +239,7 @@ strict = true
 # max_audit_logs = 50          # keep at most N sessions/*/proxy.jsonl audit files (0 = keep all)
 
 [docker]
+# enabled = false requires preload = [] and skips the guest Docker daemon.
 # `ocjail apply` pulls these images directly via go-containerregistry (no host
 # Docker/Podman daemon or CLI is used) into a temporary build directory and bakes
 # them into the microVM image (/opt/ocjail/preloads). Nothing binary is stored

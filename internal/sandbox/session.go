@@ -40,6 +40,7 @@ type sessionRecord struct {
 	EndedAt    string   `json:"ended_at,omitempty"`
 	ExitCode   *int     `json:"exit_code,omitempty"`
 	Error      string   `json:"error,omitempty"`
+	Workspace  string   `json:"workspace,omitempty"`
 	Proxy      bool     `json:"proxy"`
 	Providers  []string `json:"providers,omitempty"`
 }
@@ -130,7 +131,9 @@ func (s *Session) persist() error {
 func (s *Session) setProviders(ids []string) {
 	s.model.Proxy = true
 	s.model.Providers = append([]string(nil), ids...)
-	_ = s.persist()
+	if err := s.persist(); err != nil {
+		fmt.Fprintln(os.Stderr, "[session]", err)
+	}
 }
 
 // finish updates session.json with the final status; only text is written.
@@ -141,7 +144,9 @@ func (s *Session) finish(code int, runErr error) {
 	if runErr != nil {
 		s.model.Error = runErr.Error()
 	}
-	_ = s.persist()
+	if err := s.persist(); err != nil {
+		fmt.Fprintln(os.Stderr, "[session]", err)
+	}
 }
 
 // sessionSetup bundles everything that differs between a direct session and a
@@ -171,6 +176,10 @@ func endpointBasePath(rawURL string) string {
 // that after the new session log is created, at most keep logs remain
 // (0 = keep all). Session directories and session.json are never deleted.
 func pruneProxyLogs(sessionsDir string, keep int) {
+	pruneProjectLogs(sessionsDir, keep, "")
+}
+
+func pruneProjectLogs(sessionsDir string, keep int, source string) {
 	if keep <= 0 {
 		return
 	}
@@ -191,6 +200,13 @@ func pruneProxyLogs(sessionsDir string, keep int) {
 		info, err := os.Lstat(logPath)
 		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 			continue
+		}
+		if source != "" {
+			raw, err := os.ReadFile(filepath.Join(sessionsDir, entry.Name(), "session.json"))
+			var record sessionRecord
+			if err != nil || json.Unmarshal(raw, &record) != nil || record.ConfigPath != source || record.EndedAt == "" {
+				continue
+			}
 		}
 		files = append(files, logFile{path: logPath, modTime: info.ModTime()})
 	}
@@ -248,7 +264,7 @@ func prepareSession(cfg *config.Config, session *Session) (*sessionSetup, error)
 		return nil, err
 	}
 
-	pruneProxyLogs(cfg.Sandbox.SessionsDir, cfg.Limits.MaxAuditLogs)
+	pruneProjectLogs(cfg.Sandbox.SessionsDir, cfg.Limits.MaxAuditLogs, cfg.Source)
 	auditPath := filepath.Join(session.Dir, "proxy.jsonl")
 	auditFile, err := os.OpenFile(auditPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {

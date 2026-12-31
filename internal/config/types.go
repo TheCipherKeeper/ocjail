@@ -30,7 +30,6 @@ const (
 	GuestBuilderLayerPrefix = "rootfs-"
 	GuestBuilderLayerSuffix = ".tar.gz"
 	BaseImage               = "ubuntu:24.04"
-	DefaultSandboxImage     = "ocjail:local"
 
 	DefaultProxyMaxBodyBytes       = int64(8 << 20)
 	DefaultProxyMaxRequestsPerMin  = 120
@@ -176,7 +175,8 @@ func (n NetworkConfig) AllowDNS() bool {
 
 // DockerConfig lists images preloaded into the ephemeral guest Docker.
 type DockerConfig struct {
-	Preload []string
+	Disabled bool
+	Preload  []string
 }
 
 // SandboxConfig contains microVM resources and the host sessions directory.
@@ -190,6 +190,7 @@ type SandboxConfig struct {
 
 // Config is the fully validated ocjail.toml.
 type Config struct {
+	Security  SecurityConfig
 	Source    string
 	RawSHA256 string
 	Endpoint  EndpointConfig
@@ -205,7 +206,7 @@ type Config struct {
 
 // AppliedMetaPath returns the applied.json path in the sessions directory.
 func (c *Config) AppliedMetaPath() string {
-	return filepath.Join(c.Sandbox.SessionsDir, "applied.json")
+	return filepath.Join(c.Sandbox.SessionsDir, "applied-"+c.ProjectID()+".json")
 }
 
 // CACertPEM returns the configured explicit CA bundle bytes. For http:// or

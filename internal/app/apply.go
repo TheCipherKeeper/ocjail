@@ -3,6 +3,8 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +13,7 @@ import (
 	microsandbox "github.com/superradcompany/microsandbox/sdk/go"
 
 	"ocjail/internal/config"
+	"ocjail/internal/fsutil"
 	"ocjail/internal/image"
 	"ocjail/internal/opencodecfg"
 	"ocjail/internal/sandbox"
@@ -56,7 +59,7 @@ func printSummary(w io.Writer, cfg *config.Config) {
 	fmt.Fprintf(w, "[endpoint] CA: %s\n", cfg.Endpoint.CACert)
 	binaryDisplay := "(поиск в PATH / ~/.opencode/bin)"
 	if cfg.OpenCode.BinaryURL != "" {
-		binaryDisplay = cfg.OpenCode.BinaryURL
+		binaryDisplay, _, _ = strings.Cut(cfg.OpenCode.BinaryURL, "?")
 	} else if cfg.OpenCode.Binary != "" {
 		binaryDisplay = cfg.OpenCode.Binary
 	}
@@ -142,6 +145,25 @@ func buildReasons(
 
 // ApplyConfig applies ocjail.toml: state, OpenCode, image build if needed, preload images.
 func ApplyConfig(ctx context.Context, cfg *config.Config, rebuild, refreshImages bool) error {
+	return Apply(ctx, cfg, ApplyOptions{Rebuild: rebuild, RefreshImages: refreshImages})
+}
+
+type ApplyOptions struct {
+	Rebuild       bool
+	RefreshImages bool
+	RefreshBase   bool
+	RefreshBinary bool
+	WriteLock     bool
+	Locked        bool
+}
+
+func Apply(ctx context.Context, cfg *config.Config, opts ApplyOptions) error {
+	if opts.Locked && (opts.WriteLock || opts.Rebuild || opts.RefreshImages || opts.RefreshBase || opts.RefreshBinary) {
+		return config.Errorf("--locked несовместим с обновлением или пересборкой")
+	}
+	if err := cfg.CheckTrust(); err != nil {
+		return err
+	}
 	if err := CheckVirtualization(); err != nil {
 		return err
 	}
@@ -155,18 +177,19 @@ func ApplyConfig(ctx context.Context, cfg *config.Config, rebuild, refreshImages
 			return config.Errorf("проверка auth-прокси не пройдена: %v", err)
 		}
 	}
-	if err := sandbox.SetupRuntime(ctx); err != nil {
-		return err
-	}
-	if err := EnsureSessionsDir(cfg); err != nil {
-		return err
-	}
-	opencodeBin, cleanupOpenCode, err := FindOpenCodeBinary(ctx, cfg)
+	projectLock, err := cfg.Lock(false)
 	if err != nil {
 		return err
 	}
-	defer cleanupOpenCode()
-
+	defer projectLock.Close()
+	cacheLock, err := fsutil.TryLock(config.CacheDir(), ".build.lock", false)
+	if err != nil {
+		return err
+	}
+	defer cacheLock.Close()
+	if err := sandbox.SetupRuntime(ctx); err != nil {
+		return err
+	}
 	guestBin, err := guestBinaryForHost()
 	if err != nil {
 		return err
@@ -179,45 +202,140 @@ func ApplyConfig(ctx context.Context, cfg *config.Config, rebuild, refreshImages
 	if err != nil {
 		return config.Errorf("не удалось вычислить хэш спецификации образа: %v", err)
 	}
+	meta := config.ReadAppliedMeta(cfg)
+	if opts.Locked {
+		locked, path, err := readImageLock(cfg, imageSpecSHA)
+		if err != nil {
+			return err
+		}
+		if err := nextGeneration(cfg); err != nil {
+			return err
+		}
+		if _, err := microsandbox.Image.Load(ctx, path, cfg.Sandbox.Image); err != nil {
+			return err
+		}
+		return commitGeneration(ctx, cfg, meta, locked.Binary, imageSpecSHA)
+	}
+	opencodeBin, cleanupOpenCode, err := findOpenCodeBinary(ctx, cfg, opts.RefreshBinary)
+	if err != nil {
+		return err
+	}
+	defer cleanupOpenCode()
 	opencodeSHA, err := FileSHA256(opencodeBin)
 	if err != nil {
 		return config.Errorf("не удалось вычислить SHA-256 OpenCode: %v", err)
 	}
-	meta := config.ReadAppliedMeta(cfg)
+	if cfg.OpenCode.BinarySHA256 != "" && cfg.OpenCode.BinarySHA256 != opencodeSHA {
+		return config.Errorf("OpenCode изменился после проверки")
+	}
 	imageExists := false
-	if _, getErr := microsandbox.Image.Get(ctx, cfg.Sandbox.Image); getErr == nil {
-		imageExists = true
+	if meta != nil {
+		cfg.Sandbox.Image = meta.Image
+		_, getErr := microsandbox.Image.Get(ctx, meta.Image)
+		imageExists = getErr == nil
 	}
 
-	if reasons := buildReasons(rebuild, refreshImages, imageExists, meta, opencodeSHA, imageSpecSHA, cfg.Sandbox.Image); len(reasons) > 0 {
+	if reasons := buildReasons(opts.Rebuild || opts.WriteLock || opts.RefreshBase, opts.RefreshImages, imageExists, meta, opencodeSHA, imageSpecSHA, cfg.Sandbox.Image); len(reasons) > 0 {
 		fmt.Printf("[image] сборка нужна: %s\n", strings.Join(reasons, ", "))
-		if err := BuildImage(ctx, cfg, opencodeBin, guestBin, buildScript, refreshImages); err != nil {
+		if err := nextGeneration(cfg); err != nil {
+			return err
+		}
+		var archive func(string) error
+		if opts.WriteLock {
+			archive = func(path string) error {
+				return writeImageLock(cfg, path, opencodeSHA, imageSpecSHA)
+			}
+		}
+		if err := BuildImage(ctx, cfg, opencodeBin, opencodeSHA, guestBin, buildScript, opts.RefreshImages, opts.RefreshBase, archive); err != nil {
 			return err
 		}
 	} else {
 		fmt.Printf("[image] %s уже актуален (OpenCode и [image] не менялись)\n", cfg.Sandbox.Image)
 	}
 
+	return commitGeneration(ctx, cfg, meta, opencodeSHA, imageSpecSHA)
+}
+
+func nextGeneration(cfg *config.Config) error {
+	var generation [16]byte
+	if _, err := rand.Read(generation[:]); err != nil {
+		return err
+	}
+	cfg.Sandbox.Image = cfg.ImageTag(hex.EncodeToString(generation[:]))
+	return nil
+}
+
+func commitGeneration(ctx context.Context, cfg *config.Config, meta *config.AppliedMeta, opencodeSHA, imageSpecSHA string) error {
+	if _, err := microsandbox.Image.Get(ctx, cfg.Sandbox.Image); err != nil {
+		return config.Errorf("образ не найден после импорта: %v", err)
+	}
 	if err := config.WriteAppliedMeta(cfg, opencodeSHA, imageSpecSHA); err != nil {
 		return err
+	}
+	if meta != nil && meta.Previous != nil && meta.Image != cfg.Sandbox.Image {
+		if err := microsandbox.Image.Remove(ctx, meta.Previous.Image, false); err != nil {
+			fmt.Fprintf(os.Stderr, "Предыдущий архивный образ %s сохранён: %v\n", meta.Previous.Image, err)
+		}
 	}
 	printSummary(os.Stdout, cfg)
 	fmt.Println("[done] применено. Проверка: ocjail doctor; запуск: ocjail")
 	return nil
 }
 
-// UninstallConfig removes the local microsandbox image. The sessions directory
-// contains only textual history and is intentionally preserved.
+// Rollback switches the active generation without modifying a user's TOML.
+func Rollback(ctx context.Context, cfg *config.Config) error {
+	if err := cfg.CheckTrust(); err != nil {
+		return err
+	}
+	lock, err := cfg.Lock(false)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	active := config.ReadAppliedMeta(cfg)
+	if active == nil || active.Previous == nil {
+		return config.Errorf("нет предыдущей версии образа")
+	}
+	prev := active.Previous
+	if prev.ConfigSHA256 != cfg.RawSHA256 || prev.RuntimeFingerprint != config.RuntimeFingerprint(cfg) {
+		return config.Errorf("для отката сначала восстановите прежний ocjail.toml и пути (SHA-256 %s)", prev.ConfigSHA256)
+	}
+	if _, err := microsandbox.Image.Get(ctx, prev.Image); err != nil {
+		return config.Errorf("образ отката недоступен: %v", err)
+	}
+	active.Previous = nil
+	prev.Previous = active
+	return config.SaveAppliedMeta(cfg, prev)
+}
+
+// UninstallConfig preserves session history and never removes a shared legacy tag.
 func UninstallConfig(ctx context.Context, cfg *config.Config) error {
-	if sandbox.RuntimeReady() {
-		if err := microsandbox.Image.Remove(ctx, cfg.Sandbox.Image, true); err != nil {
-			fmt.Printf("Предупреждение: не удалось удалить образ %s: %v\n", cfg.Sandbox.Image, err)
-		} else {
-			fmt.Printf("Локальный образ %s удалён из microsandbox\n", cfg.Sandbox.Image)
+	if err := cfg.CheckTrust(); err != nil {
+		return err
+	}
+	lock, err := cfg.Lock(false)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	active := config.ReadAppliedMeta(cfg)
+	if active == nil {
+		return config.Errorf("нет валидного состояния этого проекта")
+	}
+	if !sandbox.RuntimeReady() {
+		return config.Errorf("runtime microsandbox недоступен")
+	}
+	if active.Previous != nil {
+		if err := microsandbox.Image.Remove(ctx, active.Previous.Image, false); err != nil {
+			return err
+		}
+		active.Previous = nil
+		if err := config.SaveAppliedMeta(cfg, active); err != nil {
+			return err
 		}
 	}
-	fmt.Printf("Сессии сохранены: %s\n", cfg.Sandbox.SessionsDir)
-	fmt.Printf("Файл конфига %s не удалялся.\n", cfg.Source)
-	fmt.Println("Бинарник ocjail не удалялся.")
-	return nil
+	if err := microsandbox.Image.Remove(ctx, active.Image, false); err != nil {
+		return err
+	}
+	return os.Remove(cfg.AppliedMetaPath())
 }

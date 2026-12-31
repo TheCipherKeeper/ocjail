@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"ocjail/internal/config"
 	"ocjail/internal/fsutil"
@@ -60,27 +59,6 @@ func preparePreloadArchives(ctx context.Context, cfg *config.Config, pull ImageP
 			return nil, config.Errorf("preload-образ [%d] %s не был сохранён в %s", index, entry.Ref, tarPath)
 		}
 		fmt.Printf("[images] сохранён в кэш: %s\n", tarPath)
-	}
-	expected := make(map[string]struct{}, len(entries))
-	for _, entry := range entries {
-		expected[filepath.Base(entry.File)] = struct{}{}
-	}
-	if dirEntries, readErr := os.ReadDir(preloadCacheDir); readErr == nil {
-		for _, dirEntry := range dirEntries {
-			name := dirEntry.Name()
-			if dirEntry.IsDir() {
-				continue
-			}
-			if strings.Contains(name, ".part") {
-				_ = os.Remove(filepath.Join(preloadCacheDir, name))
-				continue
-			}
-			if strings.HasSuffix(name, ".tar") {
-				if _, needed := expected[name]; !needed {
-					_ = os.Remove(filepath.Join(preloadCacheDir, name))
-				}
-			}
-		}
 	}
 	manifest, err := preload.ManifestJSON(entries)
 	if err != nil {

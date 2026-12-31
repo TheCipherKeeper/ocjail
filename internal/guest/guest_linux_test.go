@@ -54,6 +54,25 @@ func TestProbeHTTP(t *testing.T) {
 	}
 }
 
+func TestDoctorPreservesWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".ocjail-doctor-write-test")
+	if err := os.WriteFile(path, []byte("user"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := probeWrite(dir); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(dir)
+	data, readErr := os.ReadFile(path)
+	if err != nil || readErr != nil || string(data) != "user" || len(files) != 1 {
+		t.Fatal("workspace changed")
+	}
+	if probeHTTP("://", time.Second) != "unknown" {
+		t.Fatal("request error is not proof of blocking")
+	}
+}
+
 func TestIsTimeoutError(t *testing.T) {
 	if !isTimeoutError(context.DeadlineExceeded) {
 		t.Error("context deadline must be timeout")

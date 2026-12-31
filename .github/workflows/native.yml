@@ -1,0 +1,33 @@
+name: Native microVM acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      cycles:
+        description: "Number of VM launches per runner (1-100)"
+        required: true
+        default: "1"
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    if: github.ref == 'refs/heads/main'
+    environment: native-acceptance
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [Windows, Linux, macOS]
+    runs-on: [self-hosted, ocjail-test, "${{ matrix.os }}"]
+    timeout-minutes: 720
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and run in a dedicated test project
+        shell: pwsh
+        env:
+          CYCLES: ${{ inputs.cycles }}
+        run: |
+          ./scripts/build.ps1
+          ./scripts/acceptance.ps1 -Project $env:OCJAIL_TEST_PROJECT -Cycles ([int]$env:CYCLES)
